@@ -67,9 +67,42 @@ if (-not $Kontrola) {
         exit 1
     }
     Napisz "Kopiuję pliki do $Docelowy" 'Cyan'
+    if ($FolderSkryptu -eq $Docelowy) {
+        Napisz "Uruchom instalację z paczki (pendrive / rozpakowany zip), nie z $Docelowy." 'Red'
+        exit 1
+    }
+    if (Test-Path -LiteralPath $Docelowy) {
+        # Folder po poprzedniej instalacji: zatrzymujemy działającą kontrolę przy starcie,
+        # przejmujemy folder dla Administratorów, przywracamy uprawnienia i zdejmujemy
+        # atrybut "tylko do odczytu" - inaczej nadpisanie plików kończy się "Odmowa dostępu".
+        Stop-ScheduledTask -TaskName $NazwaZadania -ErrorAction SilentlyContinue
+        & icacls.exe $Docelowy /setowner '*S-1-5-32-544' /T /C /Q 2>&1 | Out-Null
+        & icacls.exe $Docelowy /reset /T /C /Q 2>&1 | Out-Null
+        & icacls.exe $Docelowy /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /T /C /Q 2>&1 | Out-Null
+        Get-ChildItem -LiteralPath $Docelowy -Recurse -Force -File -ErrorAction SilentlyContinue |
+            ForEach-Object { try { $_.Attributes = 'Normal' } catch { } }
+    }
     New-Item -ItemType Directory -Force -Path $Docelowy | Out-Null
     foreach ($plik in 'instaluj.ps1', 'sprzatanie.ps1', 'ustawienia.ps1') {
-        Copy-Item -LiteralPath (Join-Path $FolderSkryptu $plik) -Destination $Docelowy -Force
+        $cel = Join-Path $Docelowy $plik
+        $ok = $false
+        for ($proba = 1; $proba -le 5 -and -not $ok; $proba++) {
+            try {
+                Copy-Item -LiteralPath (Join-Path $FolderSkryptu $plik) -Destination $cel -Force -ErrorAction Stop
+                $ok = $true
+            } catch {
+                $blad = $_.Exception.Message
+                Start-Sleep -Seconds 3
+            }
+        }
+        if (-not $ok) {
+            Napisz "Nie mogę zapisać $cel" 'Red'
+            Napisz "  $blad" 'Red'
+            Napisz '  Najczęściej blokuje to antywirus (zapis skryptów PowerShell) albo' 'Yellow'
+            Napisz '  Zabezpieczenia Windows > Ochrona przed wirusami > Kontrolowany dostęp do folderów.' 'Yellow'
+            Napisz '  Dodaj wyjątek dla powershell.exe albo wyłącz ochronę na czas instalacji i uruchom ponownie.' 'Yellow'
+            exit 1
+        }
     }
     # Wzorzec plików testowych - zastępowany w całości, żeby był 1:1 z paczką
     Remove-Item -LiteralPath (Join-Path $Docelowy 'wzorzec') -Recurse -Force -ErrorAction SilentlyContinue
