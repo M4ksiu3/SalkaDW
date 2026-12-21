@@ -18,7 +18,7 @@ $Wzorzec = Join-Path $Folder 'wzorzec'
 
 . (Join-Path $Folder 'ustawienia.ps1')
 
-# --- Dziennik (w profilu użytkownika, bo zwykły użytkownik nie pisze do ProgramData) ---
+# --- Dziennik (w profilu użytkownika, bo zwykły użytkownik nie pisze do Program Files) ---
 $FolderDziennika = Join-Path $env:LOCALAPPDATA 'SalaSzkolen'
 New-Item -ItemType Directory -Force -Path $FolderDziennika | Out-Null
 $Dziennik = Join-Path $FolderDziennika 'sprzatanie.log'

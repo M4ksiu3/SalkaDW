@@ -30,9 +30,10 @@ Write-Host "Pobieram paczke: $AdresPaczki" -ForegroundColor Cyan
 Invoke-WebRequest -Uri $AdresPaczki -OutFile $zip -UseBasicParsing -Headers @{ 'Cache-Control' = 'no-cache' }
 Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
 
-$skrypt = Join-Path $tmp 'SalaSzkolen\windows\instaluj.ps1'
+# instaluj.cmd kopiuje pliki przez robocopy (nie PowerShell) i uruchamia instalacje;
+# na koncu czeka na klawisz, wiec wynik zostaje na ekranie.
+$skrypt = Join-Path $tmp 'SalaSzkolen\instaluj.cmd'
 if (-not (Test-Path $skrypt)) { throw "W paczce nie ma $skrypt" }
 
 Write-Host 'Uruchamiam instalacje jako administrator (potwierdz okno UAC)...' -ForegroundColor Cyan
-Start-Process powershell.exe -Verb RunAs `
-     -ArgumentList "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$skrypt`""
+Start-Process -FilePath $skrypt -Verb RunAs

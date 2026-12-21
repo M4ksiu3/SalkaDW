@@ -6,20 +6,25 @@
 #                            (to uruchamia zadanie przy starcie komputera)
 #  instaluj.ps1 -Aktualizuj  pobiera i instaluje NASK Desk i QuickScan nawet,
 #                            gdy już są (np. po nowej wersji EZD RP)
+#  Zwykle uruchamiane przez instaluj.cmd, które najpierw kopiuje pliki
+#  do C:\Program Files\SalaSzkolen (robocopy), a potem woła ten skrypt z -PoKopiowaniu.
+#
 #  instaluj.ps1 -Odinstaluj  usuwa sprzątanie i zadanie startowe
 #                            (aplikacje i pliki na pulpitach zostają)
 # =====================================================================
 param(
     [switch]$Kontrola,
     [switch]$Aktualizuj,
-    [switch]$Odinstaluj
+    [switch]$Odinstaluj,
+    [switch]$PoKopiowaniu   # pliki skopiował już instaluj.cmd (robocopy) - nie kopiujemy ich PowerShellem
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # bez paska postępu pobieranie jest wielokrotnie szybsze
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$Docelowy     = Join-Path $env:ProgramData 'SalaSzkolen'
+$Docelowy     = Join-Path $env:ProgramFiles 'SalaSzkolen'
+$StaryDocelowy = Join-Path $env:ProgramData 'SalaSzkolen'   # tu instalowały się wersje do 2026-12-21 (5)
 $Logi         = Join-Path $Docelowy 'logi'
 $NazwaZadania = 'SalaSzkolen - kontrola aplikacji'
 $SkrotAutostartu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp\Sprzątanie pulpitu.lnk'
@@ -39,7 +44,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (5)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (6)' 'DarkGray'
 
 # =====================================================================
 #  ODINSTALOWANIE
@@ -49,6 +54,7 @@ if ($Odinstaluj) {
     Remove-Item -LiteralPath $SkrotAutostartu -Force -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $StaryDocelowy -Recurse -Force -ErrorAction SilentlyContinue
     if ($FolderSkryptu -ne $Docelowy) {
         Remove-Item -LiteralPath $Docelowy -Recurse -Force -ErrorAction SilentlyContinue
     } else {
@@ -59,9 +65,10 @@ if ($Odinstaluj) {
 }
 
 # =====================================================================
-#  1. Kopiowanie plików do C:\ProgramData\SalaSzkolen  (tylko pełna instalacja)
+#  1. Kopiowanie plików do C:\Program Files\SalaSzkolen  (pełna instalacja uruchomiona
+#     bezpośrednio, bez instaluj.cmd - zwykle kopiuje instaluj.cmd)
 # =====================================================================
-if (-not $Kontrola) {
+if (-not $Kontrola -and -not $PoKopiowaniu) {
     $wzorzecZrodlo = Join-Path $FolderPaczki 'wzorzec'
     if (-not (Test-Path (Join-Path $wzorzecZrodlo 'Pliki testowe'))) {
         Napisz "Nie widzę folderu $wzorzecZrodlo\Pliki testowe - uruchamiasz skrypt z pełnej paczki?" 'Red'
@@ -114,13 +121,14 @@ if (-not $Kontrola) {
     $blad = try { Kopiuj-Skrypty } catch { "$Docelowy - $($_.Exception.Message)" }
     if ($blad) {
         # Starego folderu nie da się nadpisać - odsuwamy go w całości i instalujemy do nowego.
-        # (Przeniesienie wymaga uprawnień do C:\ProgramData, a nie do plików w środku.)
+        # (Przeniesienie wymaga uprawnień do folderu nadrzędnego, a nie do plików w środku.)
         $odsuniety = 'SalaSzkolen-stary-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
-        Napisz "Nie mogę nadpisać plików w $Docelowy - przenoszę stary folder do C:\ProgramData\$odsuniety" 'Yellow'
+        $nadrzedny = Split-Path $Docelowy -Parent
+        Napisz "Nie mogę nadpisać plików w $Docelowy - przenoszę stary folder do $nadrzedny\$odsuniety" 'Yellow'
         try {
             Rename-Item -LiteralPath $Docelowy -NewName $odsuniety -ErrorAction Stop
             $blad = try { Kopiuj-Skrypty } catch { "$Docelowy - $($_.Exception.Message)" }
-            if (-not $blad) { Napisz "Stary folder przeniesiony. Można go później usunąć: C:\ProgramData\$odsuniety" 'Yellow' }
+            if (-not $blad) { Napisz "Stary folder przeniesiony. Można go później usunąć: $nadrzedny\$odsuniety" 'Yellow' }
         } catch {
             $blad = "$blad`n  Przeniesienie starego folderu też się nie udało: $($_.Exception.Message)"
         }
@@ -164,10 +172,18 @@ if (-not $Kontrola) {
     New-Item -ItemType Directory -Force -Path $aplikacjeCel | Out-Null
     Get-ChildItem -LiteralPath $aplikacjeZrodlo -Filter '*.msi' -ErrorAction SilentlyContinue |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $aplikacjeCel -Force }
+    # Uprawnienia: C:\Program Files ma je od Windows - administratorzy i SYSTEM pełne,
+    # zwykli użytkownicy tylko odczyt. Niczego nie zmieniamy.
+}
 
-    # Uprawnienia: administratorzy i SYSTEM - pełne, zwykli użytkownicy - tylko odczyt.
-    # (SID-y zamiast nazw, bo w polskim Windows grupy nazywają się inaczej)
-    Uruchom-Program 'icacls.exe' @($Docelowy, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX', '/T', '/C', '/Q') | Out-Null
+# Stary folder instalacji (C:\ProgramData\SalaSzkolen) - już niepotrzebny
+if (-not $Kontrola -and (Test-Path -LiteralPath $StaryDocelowy)) {
+    Remove-Item -LiteralPath $StaryDocelowy -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $StaryDocelowy) {
+        Napisz "Nie udało się usunąć starego folderu $StaryDocelowy - nie przeszkadza, można go usunąć później." 'Yellow'
+    } else {
+        Napisz "Usunięto stary folder $StaryDocelowy" 'Gray'
+    }
 }
 
 New-Item -ItemType Directory -Force -Path $Logi | Out-Null

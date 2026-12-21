@@ -2,7 +2,7 @@
 #  SalaSzkolen - USTAWIENIA (Windows)
 #  To jedyny plik, który zwykle trzeba zmieniać.
 #  Po zmianie uruchom instalację ponownie albo skopiuj plik do
-#  C:\ProgramData\SalaSzkolen\ustawienia.ps1
+#  C:\Program Files\SalaSzkolen\ustawienia.ps1
 # =====================================================================
 
 $Ustawienia = @{

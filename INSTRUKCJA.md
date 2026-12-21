@@ -112,7 +112,7 @@ irm http://192.168.1.10:8000/start.ps1 | iex
 
 Potwierdź okno „Czy zezwolić…” (UAC). Instalacja trwa kilka minut, bo pobiera około 600 MB. Na końcu zobaczysz **ZAKOŃCZONO BEZ BŁĘDÓW** albo listę błędów.
 
-Albo w **wierszu polecenia (cmd) uruchomionym jako administrator**. Wszystko dzieje się w jednym oknie, a stary folder `C:\ProgramData\SalaSzkolen` zostaje odsunięty na bok:
+Albo w **wierszu polecenia (cmd) uruchomionym jako administrator**. Wszystko dzieje się w jednym oknie:
 
 ```bat
 curl -fsSLo "%TEMP%\sala.cmd" https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.cmd && "%TEMP%\sala.cmd"
@@ -143,14 +143,14 @@ Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administrat
 
 ## Typowe sytuacje
 
-**Chcę zmienić pliki testowe.** Podmień pliki w `wzorzec/Pliki testowe/` i zainstaluj ponownie (sposób A lub B). Albo podmień je bezpośrednio w `C:\ProgramData\SalaSzkolen\wzorzec\Pliki testowe\` (Linux: `/opt/sala-szkolen/wzorzec/...`).
+**Chcę zmienić pliki testowe.** Podmień pliki w `wzorzec/Pliki testowe/` i zainstaluj ponownie (sposób A lub B). Albo podmień je bezpośrednio w `C:\Program Files\SalaSzkolen\wzorzec\Pliki testowe\` (Linux: `/opt/sala-szkolen/wzorzec/...`).
 
 **Wyszła nowa wersja Madkom Sygnatura.** Usuń stare pliki z `aplikacje/`, wrzuć nowe z tym samym wzorcem nazwy (`MadkomSygnaturaSetup-vX.Y.Z-x64.msi` i `MadkomSygnatura-vX.Y.Z`), przebuduj paczkę i zainstaluj ponownie. Skrypt sam zauważy nowszą wersję i ją doinstaluje.
 
 **Wyszła nowa wersja EZD RP, trzeba zaktualizować QuickScan i NASK Desk.** W PowerShell jako administrator:
 
 ```powershell
-& "C:\ProgramData\SalaSzkolen\instaluj.ps1" -Aktualizuj
+& "C:\Program Files\SalaSzkolen\instaluj.ps1" -Aktualizuj
 ```
 
 QuickScan powinien być w tej samej wersji co EZD RP. Skrypt zawsze pobiera aktualną wersję z serwera NASK.
@@ -158,7 +158,7 @@ QuickScan powinien być w tej samej wersji co EZD RP. Skrypt zawsze pobiera aktu
 **Chcę to wszystko usunąć.** W PowerShell jako administrator:
 
 ```powershell
-& "C:\ProgramData\SalaSzkolen\instaluj.ps1" -Odinstaluj
+& "C:\Program Files\SalaSzkolen\instaluj.ps1" -Odinstaluj
 ```
 
 Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostają zainstalowane (Madkom Sygnatura też: Windows - Ustawienia > Aplikacje; Linux - `sudo rm -rf /opt/madkom-sygnatura /usr/share/applications/madkom-sygnatura.desktop /etc/xdg/autostart/madkom-sygnatura.desktop`).
@@ -168,7 +168,7 @@ Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostaj�
 | Co | Windows | Linux |
 |---|---|---|
 | Sprzątanie | `%LOCALAPPDATA%\SalaSzkolen\sprzatanie.log` (osobno dla każdego konta) | `~/.cache/sala-szkolen/sprzatanie.log` |
-| Instalacja / kontrola | `C:\ProgramData\SalaSzkolen\logi\` | `journalctl -u sala-szkolen-kontrola` |
+| Instalacja / kontrola | `C:\Program Files\SalaSzkolen\logi\` | `journalctl -u sala-szkolen-kontrola` |
 
 ## Ograniczenia
 

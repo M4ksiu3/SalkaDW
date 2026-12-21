@@ -21,7 +21,7 @@ irm https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.ps1 | iex
 curl -fsSLo "%TEMP%\sala.cmd" https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.cmd && "%TEMP%\sala.cmd"
 ```
 
-Wszystko dzieje się w jednym oknie. Polecenie pobiera najnowszą wersję paczki (pokazuje „Wersja paczki: …”), odsuwa stary folder `C:\ProgramData\SalaSzkolen` na bok i uruchamia instalację. Na końcu okno czeka na naciśnięcie klawisza.
+Wszystko dzieje się w jednym oknie. Polecenie pobiera najnowszą wersję paczki (pokazuje „Wersja paczki: …”) i uruchamia instalację. Na końcu okno czeka na naciśnięcie klawisza.
 
 **Linux** (Debian/Ubuntu/Mint/Kali/Fedora):
 
@@ -30,5 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.sh 
 ```
 
 Z pendrive'a: pobierz [dist/SalaSzkolen.zip](dist/SalaSzkolen.zip), rozpakuj i kliknij dwukrotnie `instaluj.cmd` (Windows) albo uruchom `sudo bash SalaSzkolen/linux/instaluj.sh` (Linux).
+
+Skrypty instalują się do `C:\Program Files\SalaSzkolen` (Linux: `/opt/sala-szkolen`). Pliki kopiuje `instaluj.cmd` przez `robocopy`, nie PowerShell, bo część antywirusów blokuje PowerShellowi zapis skryptów.
 
 Pełny opis, ustawienia, wyłączanie i odinstalowanie: **[INSTRUKCJA.md](INSTRUKCJA.md)**.

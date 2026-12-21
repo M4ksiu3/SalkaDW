@@ -29,18 +29,6 @@ if defined SHA (
     echo Wersja paczki: %SHA:~0,7%
 )
 
-rem Stary folder instalacji odsuwamy na bok - jego plikow nie trzeba nadpisywac.
-if exist "%ProgramData%\SalaSzkolen\" (
-    echo Odsuwam stary folder %ProgramData%\SalaSzkolen
-    ren "%ProgramData%\SalaSzkolen" "SalaSzkolen-stary-%RANDOM%%RANDOM%"
-    if exist "%ProgramData%\SalaSzkolen\" (
-        echo.
-        echo NIE MOGE PRZENIESC %ProgramData%\SalaSzkolen - folder blokuje inny program, najpewniej antywirus.
-        echo Zrob zdjecie tego okna.
-        exit /b 1
-    )
-)
-
 echo Pobieram paczke: %ADRES_PACZKI%
 if exist "%FOLDER%" rmdir /s /q "%FOLDER%"
 mkdir "%FOLDER%"
