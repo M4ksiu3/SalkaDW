@@ -13,8 +13,21 @@ $tmp = Join-Path $env:TEMP ('SalaSzkolen-' + [guid]::NewGuid().ToString('N').Sub
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $zip = Join-Path $tmp 'paczka.zip'
 
+# GitHub (i serwery posredniczace) trzymaja pliki spod .../main/... w pamieci podrecznej
+# przez kilka minut. Pobieramy wiec paczke spod adresu przypietego do najnowszego commita.
+if ($AdresPaczki -match '^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/main/(.+)$') {
+    try {
+        $commit = Invoke-RestMethod -Uri "https://api.github.com/repos/$($Matches[1])/$($Matches[2])/commits/main" `
+                  -UserAgent 'SalaSzkolen' -Headers @{ 'Cache-Control' = 'no-cache' } -UseBasicParsing
+        $AdresPaczki = "https://raw.githubusercontent.com/$($Matches[1])/$($Matches[2])/$($commit.sha)/$($Matches[3])"
+        Write-Host "Wersja paczki: $($commit.sha.Substring(0, 7))" -ForegroundColor Cyan
+    } catch {
+        Write-Host 'Nie udalo sie ustalic najnowszej wersji - pobieram z galezi main.' -ForegroundColor Yellow
+    }
+}
+
 Write-Host "Pobieram paczke: $AdresPaczki" -ForegroundColor Cyan
-Invoke-WebRequest -Uri $AdresPaczki -OutFile $zip -UseBasicParsing
+Invoke-WebRequest -Uri $AdresPaczki -OutFile $zip -UseBasicParsing -Headers @{ 'Cache-Control' = 'no-cache' }
 Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
 
 $skrypt = Join-Path $tmp 'SalaSzkolen\windows\instaluj.ps1'

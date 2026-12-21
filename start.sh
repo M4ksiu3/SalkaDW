@@ -14,6 +14,17 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# GitHub trzyma pliki spod .../main/... w pamięci podręcznej przez kilka minut,
+# więc pobieramy paczkę spod adresu przypiętego do najnowszego commita.
+if [[ "$ADRES_PACZKI" =~ ^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/main/(.+)$ ]]; then
+    REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"; RESZTA="${BASH_REMATCH[3]}"
+    SHA="$(curl -fsSL -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$REPO/commits/main" 2>/dev/null || true)"
+    if [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+        ADRES_PACZKI="https://raw.githubusercontent.com/$REPO/$SHA/$RESZTA"
+        echo "Wersja paczki: ${SHA:0:7}"
+    fi
+fi
+
 echo "Pobieram paczkę: $ADRES_PACZKI"
 curl -fsSL --retry 3 -o "$tmp/paczka.zip" "$ADRES_PACZKI"
 

@@ -39,6 +39,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (4)' 'DarkGray'
 
 # =====================================================================
 #  ODINSTALOWANIE
