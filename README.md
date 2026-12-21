@@ -12,11 +12,16 @@ Przy każdym logowaniu skrypt czyści pulpit. Zostają tylko Kosz, Ten komputer,
 irm https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.ps1 | iex
 ```
 
-**Windows, wiersz polecenia (cmd)** jako administrator, bez PowerShella przy pobieraniu:
+**Windows, wiersz polecenia (cmd)**. Zalecane, gdy wersja z PowerShella zgłasza „Odmowa dostępu”:
+
+1. Start, wpisz `cmd`, kliknij prawym przyciskiem **Wiersz polecenia** i wybierz **Uruchom jako administrator**.
+2. Wklej:
 
 ```bat
 curl -fsSLo "%TEMP%\sala.cmd" https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.cmd && "%TEMP%\sala.cmd"
 ```
+
+Wszystko dzieje się w jednym oknie. Polecenie pobiera najnowszą wersję paczki (pokazuje „Wersja paczki: …”), odsuwa stary folder `C:\ProgramData\SalaSzkolen` na bok i uruchamia instalację. Na końcu okno czeka na naciśnięcie klawisza.
 
 **Linux** (Debian/Ubuntu/Mint/Kali/Fedora):
 
