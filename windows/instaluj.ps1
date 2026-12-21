@@ -71,14 +71,24 @@ if (-not $Kontrola) {
         Napisz "Uruchom instalację z paczki (pendrive / rozpakowany zip), nie z $Docelowy." 'Red'
         exit 1
     }
+    # Programy typu icacls/takeown piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
+    # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
+    function Uruchom-Program([string]$program, [string[]]$argumenty) {
+        $stary = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { (& $program @argumenty 2>&1 | ForEach-Object { "$_" }) -join "`n" }
+        finally { $ErrorActionPreference = $stary }
+    }
     if (Test-Path -LiteralPath $Docelowy) {
         # Folder po poprzedniej instalacji: zatrzymujemy działającą kontrolę przy starcie,
-        # przejmujemy folder dla Administratorów, przywracamy uprawnienia i zdejmujemy
+        # przejmujemy folder dla Administratorów (takeown), przywracamy uprawnienia i zdejmujemy
         # atrybut "tylko do odczytu" - inaczej nadpisanie plików kończy się "Odmowa dostępu".
         Stop-ScheduledTask -TaskName $NazwaZadania -ErrorAction SilentlyContinue
-        & icacls.exe $Docelowy /setowner '*S-1-5-32-544' /T /C /Q 2>&1 | Out-Null
-        & icacls.exe $Docelowy /reset /T /C /Q 2>&1 | Out-Null
-        & icacls.exe $Docelowy /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /T /C /Q 2>&1 | Out-Null
+        foreach ($tak in 'Y', 'T') {   # odpowiedź "tak" dla takeown zależy od języka Windows
+            Uruchom-Program 'takeown.exe' @('/F', $Docelowy, '/A', '/R', '/D', $tak) | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+        }
+        Uruchom-Program 'icacls.exe' @($Docelowy, '/reset', '/T', '/C', '/Q') | Out-Null
+        Uruchom-Program 'icacls.exe' @($Docelowy, '/grant', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/T', '/C', '/Q') | Out-Null
         Get-ChildItem -LiteralPath $Docelowy -Recurse -Force -File -ErrorAction SilentlyContinue |
             ForEach-Object { try { $_.Attributes = 'Normal' } catch { } }
     }
@@ -98,6 +108,20 @@ if (-not $Kontrola) {
         if (-not $ok) {
             Napisz "Nie mogę zapisać $cel" 'Red'
             Napisz "  $blad" 'Red'
+            # Diagnostyka - przepisz albo zrób zdjęcie tego, co niżej
+            Write-Host ''
+            Napisz '--- DIAGNOSTYKA ---' 'Yellow'
+            Write-Host (Uruchom-Program 'icacls.exe' @($cel))
+            try {
+                $cfa = (Get-MpPreference -ErrorAction Stop).EnableControlledFolderAccess
+                Napisz "Kontrolowany dostęp do folderów (Defender): $cfa  (0 = wyłączony, 1 = włączony, 2 = tylko inspekcja)" 'Yellow'
+            } catch { Napisz 'Defender: brak informacji (inny antywirus?)' 'Yellow' }
+            Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -MaxEvents 200 -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -in 1116, 1117, 1123, 1124 -and $_.Message -match 'SalaSzkolen' } |
+                Select-Object -First 3 | ForEach-Object { Napisz "Defender [$($_.Id)] $($_.TimeCreated): $($_.Message -split "`n" | Select-Object -First 6)" 'Yellow' }
+            Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction SilentlyContinue |
+                ForEach-Object { Napisz "Antywirus: $($_.displayName)" 'Yellow' }
+            Write-Host ''
             Napisz '  Najczęściej blokuje to antywirus (zapis skryptów PowerShell) albo' 'Yellow'
             Napisz '  Zabezpieczenia Windows > Ochrona przed wirusami > Kontrolowany dostęp do folderów.' 'Yellow'
             Napisz '  Dodaj wyjątek dla powershell.exe albo wyłącz ochronę na czas instalacji i uruchom ponownie.' 'Yellow'
@@ -119,7 +143,7 @@ if (-not $Kontrola) {
 
     # Uprawnienia: administratorzy i SYSTEM - pełne, zwykli użytkownicy - tylko odczyt.
     # (SID-y zamiast nazw, bo w polskim Windows grupy nazywają się inaczej)
-    & icacls.exe $Docelowy /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C /Q | Out-Null
+    Uruchom-Program 'icacls.exe' @($Docelowy, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX', '/T', '/C', '/Q') | Out-Null
 }
 
 New-Item -ItemType Directory -Force -Path $Logi | Out-Null
