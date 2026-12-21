@@ -39,7 +39,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (4)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (5)' 'DarkGray'
 
 # =====================================================================
 #  ODINSTALOWANIE
@@ -93,41 +93,64 @@ if (-not $Kontrola) {
         Get-ChildItem -LiteralPath $Docelowy -Recurse -Force -File -ErrorAction SilentlyContinue |
             ForEach-Object { try { $_.Attributes = 'Normal' } catch { } }
     }
-    New-Item -ItemType Directory -Force -Path $Docelowy | Out-Null
-    foreach ($plik in 'instaluj.ps1', 'sprzatanie.ps1', 'ustawienia.ps1') {
-        $cel = Join-Path $Docelowy $plik
-        $ok = $false
-        for ($proba = 1; $proba -le 5 -and -not $ok; $proba++) {
-            try {
-                Copy-Item -LiteralPath (Join-Path $FolderSkryptu $plik) -Destination $cel -Force -ErrorAction Stop
-                $ok = $true
-            } catch {
-                $blad = $_.Exception.Message
-                Start-Sleep -Seconds 3
+    function Kopiuj-Skrypty {   # zwraca $null albo opis błędu
+        New-Item -ItemType Directory -Force -Path $Docelowy -ErrorAction Stop | Out-Null
+        foreach ($plik in 'instaluj.ps1', 'sprzatanie.ps1', 'ustawienia.ps1') {
+            $cel = Join-Path $Docelowy $plik
+            $blad = $null
+            for ($proba = 1; $proba -le 3; $proba++) {
+                try {
+                    Copy-Item -LiteralPath (Join-Path $FolderSkryptu $plik) -Destination $cel -Force -ErrorAction Stop
+                    $blad = $null; break
+                } catch {
+                    $blad = "$cel - $($_.Exception.Message)"
+                    Start-Sleep -Seconds 2
+                }
             }
+            if ($blad) { return $blad }
         }
-        if (-not $ok) {
-            Napisz "Nie mogę zapisać $cel" 'Red'
-            Napisz "  $blad" 'Red'
-            # Diagnostyka - przepisz albo zrób zdjęcie tego, co niżej
-            Write-Host ''
-            Napisz '--- DIAGNOSTYKA ---' 'Yellow'
-            Write-Host (Uruchom-Program 'icacls.exe' @($cel))
-            try {
-                $cfa = (Get-MpPreference -ErrorAction Stop).EnableControlledFolderAccess
-                Napisz "Kontrolowany dostęp do folderów (Defender): $cfa  (0 = wyłączony, 1 = włączony, 2 = tylko inspekcja)" 'Yellow'
-            } catch { Napisz 'Defender: brak informacji (inny antywirus?)' 'Yellow' }
-            Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -MaxEvents 200 -ErrorAction SilentlyContinue |
+        return $null
+    }
+    $blad = try { Kopiuj-Skrypty } catch { "$Docelowy - $($_.Exception.Message)" }
+    if ($blad) {
+        # Starego folderu nie da się nadpisać - odsuwamy go w całości i instalujemy do nowego.
+        # (Przeniesienie wymaga uprawnień do C:\ProgramData, a nie do plików w środku.)
+        $odsuniety = 'SalaSzkolen-stary-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+        Napisz "Nie mogę nadpisać plików w $Docelowy - przenoszę stary folder do C:\ProgramData\$odsuniety" 'Yellow'
+        try {
+            Rename-Item -LiteralPath $Docelowy -NewName $odsuniety -ErrorAction Stop
+            $blad = try { Kopiuj-Skrypty } catch { "$Docelowy - $($_.Exception.Message)" }
+            if (-not $blad) { Napisz "Stary folder przeniesiony. Można go później usunąć: C:\ProgramData\$odsuniety" 'Yellow' }
+        } catch {
+            $blad = "$blad`n  Przeniesienie starego folderu też się nie udało: $($_.Exception.Message)"
+        }
+    }
+    if ($blad) {
+        $cel = Join-Path $Docelowy 'instaluj.ps1'
+        Napisz "Nie mogę zapisać plików w $Docelowy" 'Red'
+        Napisz "  $blad" 'Red'
+        # Diagnostyka - przepisz albo zrób zdjęcie tego, co niżej
+        Write-Host ''
+        Napisz '--- DIAGNOSTYKA ---' 'Yellow'
+        Write-Host (Uruchom-Program 'icacls.exe' @($cel))
+        try {
+            $cfa = (Get-MpPreference -ErrorAction Stop).EnableControlledFolderAccess
+            Napisz "Kontrolowany dostęp do folderów (Defender): $cfa  (0 = wyłączony, 1 = włączony, 2 = tylko inspekcja)" 'Yellow'
+        } catch { Napisz 'Defender: brak informacji (inny antywirus?)' 'Yellow' }
+        try {
+            Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -MaxEvents 200 -ErrorAction Stop |
                 Where-Object { $_.Id -in 1116, 1117, 1123, 1124 -and $_.Message -match 'SalaSzkolen' } |
                 Select-Object -First 3 | ForEach-Object { Napisz "Defender [$($_.Id)] $($_.TimeCreated): $($_.Message -split "`n" | Select-Object -First 6)" 'Yellow' }
-            Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction SilentlyContinue |
+        } catch { }
+        try {
+            Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop |
                 ForEach-Object { Napisz "Antywirus: $($_.displayName)" 'Yellow' }
-            Write-Host ''
-            Napisz '  Najczęściej blokuje to antywirus (zapis skryptów PowerShell) albo' 'Yellow'
-            Napisz '  Zabezpieczenia Windows > Ochrona przed wirusami > Kontrolowany dostęp do folderów.' 'Yellow'
-            Napisz '  Dodaj wyjątek dla powershell.exe albo wyłącz ochronę na czas instalacji i uruchom ponownie.' 'Yellow'
-            exit 1
-        }
+        } catch { }
+        Write-Host ''
+        Napisz '  Najczęściej blokuje to antywirus (zapis skryptów PowerShell) albo' 'Yellow'
+        Napisz '  Zabezpieczenia Windows > Ochrona przed wirusami > Kontrolowany dostęp do folderów.' 'Yellow'
+        Napisz '  Dodaj wyjątek dla powershell.exe albo wyłącz ochronę na czas instalacji i uruchom ponownie.' 'Yellow'
+        exit 1
     }
     # Wzorzec plików testowych - zastępowany w całości, żeby był 1:1 z paczką
     Remove-Item -LiteralPath (Join-Path $Docelowy 'wzorzec') -Recurse -Force -ErrorAction SilentlyContinue
