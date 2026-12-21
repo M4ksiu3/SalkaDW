@@ -1,0 +1,307 @@
+﻿# =====================================================================
+#  SalaSzkolen - INSTALACJA (Windows 10/11, uruchamiać jako administrator)
+#
+#  instaluj.ps1              pełna instalacja (aplikacje + sprzątanie przy logowaniu)
+#  instaluj.ps1 -Kontrola    tylko doinstalowanie brakujących aplikacji
+#                            (to uruchamia zadanie przy starcie komputera)
+#  instaluj.ps1 -Aktualizuj  pobiera i instaluje NASK Desk i QuickScan nawet,
+#                            gdy już są (np. po nowej wersji EZD RP)
+#  instaluj.ps1 -Odinstaluj  usuwa sprzątanie i zadanie startowe
+#                            (aplikacje i pliki na pulpitach zostają)
+# =====================================================================
+param(
+    [switch]$Kontrola,
+    [switch]$Aktualizuj,
+    [switch]$Odinstaluj
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference    = 'SilentlyContinue'   # bez paska postępu pobieranie jest wielokrotnie szybsze
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$Docelowy     = Join-Path $env:ProgramData 'SalaSzkolen'
+$Logi         = Join-Path $Docelowy 'logi'
+$NazwaZadania = 'SalaSzkolen - kontrola aplikacji'
+$SkrotAutostartu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp\Sprzątanie pulpitu.lnk'
+
+# Skąd uruchomiono skrypt: paczka (pendrive / pobrany zip) albo już zainstalowana kopia
+$FolderSkryptu = $PSScriptRoot
+$FolderPaczki  = Split-Path $FolderSkryptu -Parent
+
+# --- Administrator? ------------------------------------------------------
+$tozsamosc = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host 'Ten skrypt trzeba uruchomić jako administrator.' -ForegroundColor Red
+    Write-Host 'Kliknij PowerShell prawym przyciskiem > Uruchom jako administrator.'
+    exit 1
+}
+
+function Napisz([string]$tekst, [string]$kolor = 'Gray') {
+    Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
+}
+
+# =====================================================================
+#  ODINSTALOWANIE
+# =====================================================================
+if ($Odinstaluj) {
+    Napisz 'Usuwam sprzątanie pulpitu i zadanie startowe...' 'Cyan'
+    Remove-Item -LiteralPath $SkrotAutostartu -Force -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -ErrorAction SilentlyContinue
+    if ($FolderSkryptu -ne $Docelowy) {
+        Remove-Item -LiteralPath $Docelowy -Recurse -Force -ErrorAction SilentlyContinue
+    } else {
+        Napisz "Folder $Docelowy usuń ręcznie (skrypt z niego działa)." 'Yellow'
+    }
+    Napisz 'Gotowe. Aplikacje zostały zainstalowane - usuń je w Ustawieniach, jeśli trzeba.' 'Green'
+    exit 0
+}
+
+# =====================================================================
+#  1. Kopiowanie plików do C:\ProgramData\SalaSzkolen  (tylko pełna instalacja)
+# =====================================================================
+if (-not $Kontrola) {
+    $wzorzecZrodlo = Join-Path $FolderPaczki 'wzorzec'
+    if (-not (Test-Path (Join-Path $wzorzecZrodlo 'Pliki testowe'))) {
+        Napisz "Nie widzę folderu $wzorzecZrodlo\Pliki testowe - uruchamiasz skrypt z pełnej paczki?" 'Red'
+        exit 1
+    }
+    Napisz "Kopiuję pliki do $Docelowy" 'Cyan'
+    New-Item -ItemType Directory -Force -Path $Docelowy | Out-Null
+    foreach ($plik in 'instaluj.ps1', 'sprzatanie.ps1', 'ustawienia.ps1') {
+        Copy-Item -LiteralPath (Join-Path $FolderSkryptu $plik) -Destination $Docelowy -Force
+    }
+    # Wzorzec plików testowych - zastępowany w całości, żeby był 1:1 z paczką
+    Remove-Item -LiteralPath (Join-Path $Docelowy 'wzorzec') -Recurse -Force -ErrorAction SilentlyContinue
+    Copy-Item -LiteralPath $wzorzecZrodlo -Destination (Join-Path $Docelowy 'wzorzec') -Recurse -Force
+
+    # Uprawnienia: administratorzy i SYSTEM - pełne, zwykli użytkownicy - tylko odczyt.
+    # (SID-y zamiast nazw, bo w polskim Windows grupy nazywają się inaczej)
+    & icacls.exe $Docelowy /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C /Q | Out-Null
+}
+
+New-Item -ItemType Directory -Force -Path $Logi | Out-Null
+. (Join-Path $Docelowy 'ustawienia.ps1')
+
+if ($Kontrola -and -not $Ustawienia.KontrolaPrzyStarcie) { exit 0 }
+
+$NazwaLogu = if ($Kontrola) { 'kontrola' } else { 'instalacja' }
+Start-Transcript -Path (Join-Path $Logi "$NazwaLogu-$(Get-Date -Format 'yyyyMMdd-HHmmss').log") | Out-Null
+# Stare logi (powyżej 30) kasujemy
+Get-ChildItem $Logi -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item -Force -ErrorAction SilentlyContinue
+
+$Pobrane = Join-Path $env:TEMP 'SalaSzkolen-pobrane'
+New-Item -ItemType Directory -Force -Path $Pobrane | Out-Null
+$Bledy = New-Object System.Collections.Generic.List[string]
+
+# =====================================================================
+#  Funkcje pomocnicze
+# =====================================================================
+function Pobierz([string]$adres, [string]$plik) {
+    Napisz "  pobieram $adres"
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+        & $curl.Source -fsSL --retry 3 --retry-delay 5 -o $plik $adres
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $plik)) { return }
+        Napisz '  curl.exe nie dał rady, próbuję Invoke-WebRequest...' 'Yellow'
+    }
+    Invoke-WebRequest -Uri $adres -OutFile $plik -UseBasicParsing
+}
+
+function Zainstalowane([string]$wzorNazwy) {
+    $klucze = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+              'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    Get-ItemProperty $klucze -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -and $_.DisplayName -like $wzorNazwy }
+}
+
+function Instaluj-Msi([string]$msi, [string]$nazwa, [string[]]$parametry = @()) {
+    $log  = Join-Path $Logi "msi-$nazwa.log"
+    $argumenty = @('/i', "`"$msi`"", '/qn', '/norestart', "/l*v `"$log`"") + $parametry
+    Napisz "  instaluję $nazwa (msiexec)..."
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $argumenty -Wait -PassThru
+    if ($p.ExitCode -in 0, 1641, 3010) {
+        Napisz "  $nazwa - zainstalowano." 'Green'
+        if ($p.ExitCode -ne 0) { Napisz '  (wymagany restart komputera)' 'Yellow' }
+    } else {
+        $Bledy.Add("$nazwa - msiexec zwrócił kod $($p.ExitCode), szczegóły: $log")
+        Napisz "  $nazwa - BŁĄD, kod $($p.ExitCode). Log: $log" 'Red'
+    }
+}
+
+function Odinstaluj-Msi($wpis) {
+    if ($wpis.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') {
+        Napisz "  odinstalowuję $($wpis.DisplayName) $($wpis.DisplayVersion)"
+        Start-Process msiexec.exe -ArgumentList '/x', $wpis.PSChildName, '/qn', '/norestart' -Wait | Out-Null
+    } else {
+        $Bledy.Add("Odinstaluj ręcznie: $($wpis.DisplayName) (nie jest pakietem MSI)")
+    }
+}
+
+function Rozpakuj-Msi([string]$zip, [string]$folder) {
+    Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive -LiteralPath $zip -DestinationPath $folder -Force
+    $msi = Get-ChildItem -LiteralPath $folder -Recurse -Filter '*.msi' | Select-Object -First 1
+    if (-not $msi) { throw "W archiwum $zip nie ma pliku .msi" }
+    return $msi.FullName
+}
+
+function Czekaj-Na-Internet {
+    for ($i = 0; $i -lt 30; $i++) {
+        try { [void][System.Net.Dns]::GetHostAddresses('pliki.ezdrp.eadministracja.nask.pl'); return $true } catch { Start-Sleep -Seconds 10 }
+    }
+    return $false
+}
+
+# =====================================================================
+#  2. Co trzeba zainstalować?
+# =====================================================================
+$sciezkiFirefox = "$env:ProgramFiles\Mozilla Firefox\firefox.exe", "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe"
+$sciezkiChrome  = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
+$sciezkiEdge    = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+function Istnieje([string[]]$sciezki) { foreach ($s in $sciezki) { if (Test-Path $s) { return $true } }; return $false }
+
+$jestDotNet     = Test-Path "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDesktop.App\10.*"
+$jestNaskDesk   = [bool](Zainstalowane 'Nask*Desk*' | Where-Object { $_.DisplayVersion -notlike '1.*' })
+$jestQuickScan  = [bool](Zainstalowane 'QuickScan*')
+
+$doZrobienia = @()
+if ($Ustawienia.InstalujDotNet    -and -not $jestDotNet)                    { $doZrobienia += 'DotNet' }
+if ($Ustawienia.InstalujFirefox   -and -not (Istnieje $sciezkiFirefox))     { $doZrobienia += 'Firefox' }
+if ($Ustawienia.InstalujChrome    -and -not (Istnieje $sciezkiChrome))      { $doZrobienia += 'Chrome' }
+if ($Ustawienia.InstalujEdge      -and -not (Istnieje $sciezkiEdge))        { $doZrobienia += 'Edge' }
+if ($Ustawienia.InstalujNaskDesk  -and ($Aktualizuj -or -not $jestNaskDesk))  { $doZrobienia += 'NaskDesk' }
+if ($Ustawienia.InstalujQuickScan -and ($Aktualizuj -or -not $jestQuickScan)) { $doZrobienia += 'QuickScan' }
+
+if ($doZrobienia.Count -eq 0) {
+    Napisz 'Wszystkie aplikacje są już zainstalowane.' 'Green'
+} else {
+    Napisz "Do zainstalowania: $($doZrobienia -join ', ')" 'Cyan'
+    if ($Kontrola -and -not (Czekaj-Na-Internet)) {
+        Napisz 'Brak internetu - spróbuję przy następnym uruchomieniu.' 'Yellow'
+        $doZrobienia = @()
+    }
+}
+
+# =====================================================================
+#  3. Instalacja
+# =====================================================================
+foreach ($co in $doZrobienia) {
+    try {
+        switch ($co) {
+            'DotNet' {
+                Napisz '.NET 10 Desktop Runtime (x64) - wymagany przez QuickScan' 'Cyan'
+                $exe = Join-Path $Pobrane 'windowsdesktop-runtime-win-x64.exe'
+                Pobierz $Adresy.DotNet $exe
+                $p = Start-Process -FilePath $exe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+                if ($p.ExitCode -in 0, 1641, 3010) { Napisz '  .NET - zainstalowano.' 'Green' }
+                else { $Bledy.Add(".NET Desktop Runtime - kod $($p.ExitCode)") }
+            }
+            'Firefox' {
+                Napisz 'Mozilla Firefox' 'Cyan'
+                $msi = Join-Path $Pobrane 'firefox.msi'
+                Pobierz $Adresy.Firefox $msi
+                Instaluj-Msi $msi 'Firefox' @('DESKTOP_SHORTCUT=false')
+            }
+            'Chrome' {
+                Napisz 'Google Chrome' 'Cyan'
+                $msi = Join-Path $Pobrane 'chrome.msi'
+                Pobierz $Adresy.Chrome $msi
+                Instaluj-Msi $msi 'Chrome'
+            }
+            'Edge' {
+                Napisz 'Microsoft Edge' 'Cyan'
+                $msi = Join-Path $Pobrane 'edge.msi'
+                Pobierz $Adresy.Edge $msi
+                Instaluj-Msi $msi 'Edge'
+            }
+            'NaskDesk' {
+                Napisz 'NASK Desk 2.0 (EZD RP)' 'Cyan'
+                # Wymóg NASK: przed NASK Desk 2.0 odinstalować NASK Desk 1.x i FileMonitor
+                Zainstalowane '*FileMonitor*' | ForEach-Object { Odinstaluj-Msi $_ }
+                Zainstalowane 'Nask*Desk*' | Where-Object { $_.DisplayVersion -like '1.*' } | ForEach-Object { Odinstaluj-Msi $_ }
+                $netFx = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release
+                if ($netFx -lt 528040) {
+                    $Bledy.Add('NASK Desk wymaga .NET Framework 4.8 - zaktualizuj Windows (Windows Update) i uruchom skrypt ponownie.')
+                    break
+                }
+                $zip = Join-Path $Pobrane 'naskdesk.zip'
+                Pobierz $Adresy.NaskDesk $zip
+                Instaluj-Msi (Rozpakuj-Msi $zip (Join-Path $Pobrane 'naskdesk')) 'NaskDesk' @('ALLUSERS=1')
+            }
+            'QuickScan' {
+                Napisz 'QuickScan (EZD RP)' 'Cyan'
+                $zip = Join-Path $Pobrane 'quickscan.zip'
+                Pobierz $Adresy.QuickScan $zip
+                Instaluj-Msi (Rozpakuj-Msi $zip (Join-Path $Pobrane 'quickscan')) 'QuickScan' @('ALLUSERS=1')
+            }
+        }
+    } catch {
+        $Bledy.Add("$co - $($_.Exception.Message)")
+        Napisz "  $co - BŁĄD: $($_.Exception.Message)" 'Red'
+    }
+}
+Remove-Item -LiteralPath $Pobrane -Recurse -Force -ErrorAction SilentlyContinue
+
+# =====================================================================
+#  4. Pulpit publiczny i Edge (żeby instalatory nie dokładały ikon)
+# =====================================================================
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -Value 0 -Type DWord
+
+if ($Ustawienia.CzyscPulpitPubliczny) {
+    $publiczny = [Environment]::GetFolderPath('CommonDesktopDirectory')
+    Get-ChildItem -LiteralPath $publiczny -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ne 'desktop.ini' } |
+        ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            Napisz "Pulpit publiczny: usunięto $($_.Name)"
+        }
+}
+
+# =====================================================================
+#  5. Autostart i zadanie startowe (tylko pełna instalacja)
+# =====================================================================
+if (-not $Kontrola) {
+    Napisz 'Dodaję sprzątanie pulpitu do Autostartu (dla wszystkich kont)' 'Cyan'
+    $powloka = New-Object -ComObject WScript.Shell
+    $lnk = $powloka.CreateShortcut($SkrotAutostartu)
+    $lnk.TargetPath  = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $lnk.Arguments   = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Docelowy\sprzatanie.ps1`""
+    $lnk.WindowStyle = 7          # zminimalizowane
+    $lnk.Description = 'Sprzątanie pulpitu po szkoleniu'
+    $lnk.IconLocation = "$env:WINDIR\System32\imageres.dll,54"
+    $lnk.Save()
+
+    Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
+    if ($Ustawienia.KontrolaPrzyStarcie) {
+        Napisz "Tworzę zadanie '$NazwaZadania' (przy starcie komputera, konto SYSTEM)" 'Cyan'
+        $akcja = New-ScheduledTaskAction -Execute 'powershell.exe' `
+                 -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Docelowy\instaluj.ps1`" -Kontrola"
+        $wyzwalacz = New-ScheduledTaskTrigger -AtStartup
+        $wyzwalacz.Delay = 'PT2M'
+        $konto = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $opcje = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                 -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+        Register-ScheduledTask -TaskName $NazwaZadania -Action $akcja -Trigger $wyzwalacz -Principal $konto -Settings $opcje `
+            -Description 'Sprawdza przy starcie, czy aplikacje sali szkoleniowej są zainstalowane, i doinstalowuje brakujące.' | Out-Null
+    }
+}
+
+# =====================================================================
+#  Podsumowanie
+# =====================================================================
+Write-Host ''
+if ($Bledy.Count -gt 0) {
+    Napisz 'ZAKOŃCZONO Z BŁĘDAMI:' 'Red'
+    $Bledy | ForEach-Object { Napisz " - $_" 'Red' }
+} else {
+    Napisz 'ZAKOŃCZONO BEZ BŁĘDÓW.' 'Green'
+}
+if (-not $Kontrola) {
+    Write-Host ''
+    Napisz 'Pulpit zostanie wyczyszczony przy następnym logowaniu każdego konta' 'Cyan'
+    Napisz "(oprócz kont: $($Ustawienia.KontaPominiete -join ', ')). Logi: $Logi" 'Cyan'
+}
+Stop-Transcript | Out-Null
+if ($Bledy.Count -gt 0) { exit 2 }

@@ -1,0 +1,168 @@
+# Sala szkoleniowa: automatyczne sprzątanie pulpitu i instalacja aplikacji
+
+## Co to robi
+
+**Przy każdym logowaniu** (na każdym koncie oprócz wykluczonych):
+
+1. Usuwa z pulpitu wszystko, co zostawili uczestnicy: kopie dokumentów, nowe foldery, pobrane pliki.
+2. Przywraca folder **Pliki testowe** dokładnie w stanie ze wzorca. Brakujące pliki wracają, zmienione są podmieniane na oryginał, nadmiarowe znikają.
+3. Odtwarza skróty: **Eksplorator plików, Firefox, Google Chrome, Microsoft Edge**.
+4. Włącza ikony **Kosz** i **Ten komputer** i opróżnia Kosz.
+
+**Przy starcie komputera** (Windows: zadanie systemowe, Linux: usługa systemd):
+
+- Sprawdza, czy aplikacje są zainstalowane, i doinstalowuje brakujące.
+- Czyści pulpit publiczny (Windows), na który instalatory wrzucają swoje ikony.
+
+Aplikacje (Windows):
+
+| Aplikacja | Skąd | Uwagi |
+|---|---|---|
+| NASK Desk 2.0 | https://pliki.ezdrp.eadministracja.nask.pl/naskdesk.zip | ma .NET 10 w sobie; wymaga .NET Framework 4.8, który jest w Windows 10/11 |
+| QuickScan (x64) | https://pliki.ezdrp.eadministracja.nask.pl/quickscan.zip | **wymaga .NET 10 Desktop Runtime x64**, instalowany automatycznie |
+| .NET 10 Desktop Runtime x64 | aka.ms (Microsoft) | dla QuickScan |
+| Firefox, Chrome, Edge | oficjalne instalatory MSI | Edge zwykle już jest w Windows |
+
+npm ani Node.js nie są potrzebne do żadnej z tych aplikacji.
+
+Instalator NASK Desk 2.0 odinstalowuje najpierw stare wersje (NASK Desk 1.x i FileMonitor), bo tego wymaga NASK.
+
+## Zawartość paczki
+
+```
+SalaSzkolen/
+├── instaluj.cmd            ← instalacja z pendrive / udziału (dwuklik)
+├── start.ps1, start.sh     ← pobieracze do instalacji jednym poleceniem
+├── zbuduj-paczke.sh        ← składa paczkę do udostępnienia
+├── wzorzec/Pliki testowe/  ← TE pliki trafią na pulpit (podmień tu, jeśli trzeba)
+├── windows/
+│   ├── ustawienia.ps1      ← USTAWIENIA dla Windows
+│   ├── instaluj.ps1
+│   └── sprzatanie.ps1
+└── linux/
+    ├── ustawienia.conf     ← USTAWIENIA dla Linuksa
+    ├── instaluj.sh
+    └── sprzatanie.sh
+```
+
+## Krok 0: zanim zainstalujesz (ważne)
+
+Skrypt **kasuje wszystko z pulpitu** na każdym koncie, które nie jest wykluczone. Jeśli na komputerze jest konto prowadzącego, dopisz je w `windows/ustawienia.ps1`:
+
+```powershell
+KontaPominiete = @('Administrator', 'Prowadzacy')
+```
+
+Na Linuksie zrób to samo w `linux/ustawienia.conf`: `KONTA_POMINIETE="root prowadzacy"`.
+
+Tam też ustawisz, czy pliki testowe mają być w folderze, czy luzem (`FolderPlikowTestowych = ''`), i czy opróżniać Kosz.
+
+## Krok 1: udostępnij paczkę (raz)
+
+### Gotowe: GitHub
+
+Paczka leży w repozytorium https://github.com/M4ksiu3/SalkaDW (folder `dist/`). Nic nie trzeba stawiać, polecenia są takie:
+
+```powershell
+irm https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.ps1 | iex
+```
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.sh | sudo bash
+```
+
+Po każdej zmianie (ustawienia, pliki testowe) przebuduj paczkę i wypchnij:
+
+```bash
+bash zbuduj-paczke.sh https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist
+git add -A && git commit -m "Aktualizacja paczki" && git push
+```
+
+GitHub może przez kilka minut serwować starą wersję z pamięci podręcznej.
+
+### Sposób A: jedno polecenie przez sieć (zalecany)
+
+Na laptopie prowadzącego, w tej samej sieci co sala:
+
+```bash
+bash zbuduj-paczke.sh http://192.168.1.10:8000     # wpisz IP swojego laptopa
+cd dist
+python3 -m http.server 8000                        # serwuje pliki, Ctrl+C kończy
+```
+
+Zamiast laptopa możesz wrzucić zawartość `dist/` na dowolny serwer WWW w firmie.
+
+### Sposób B: pendrive albo udział sieciowy
+
+Skopiuj cały folder `SalaSzkolen` na pendrive albo do `\\serwer\udzial\`.
+
+## Krok 2: instalacja na każdym komputerze
+
+### Windows: jedno polecenie
+
+Otwórz **PowerShell** (zwykły, nie musi być jako administrator) i wklej:
+
+```powershell
+irm http://192.168.1.10:8000/start.ps1 | iex
+```
+
+Potwierdź okno „Czy zezwolić…” (UAC). Instalacja trwa kilka minut, bo pobiera około 600 MB. Na końcu zobaczysz **ZAKOŃCZONO BEZ BŁĘDÓW** albo listę błędów.
+
+Z pendrive'a lub udziału: kliknij dwukrotnie **instaluj.cmd**.
+
+### Linux: jedno polecenie
+
+```bash
+curl -fsSL http://192.168.1.10:8000/start.sh | sudo bash
+```
+
+Z pendrive'a: `sudo bash SalaSzkolen/linux/instaluj.sh`.
+
+### Sprawdzenie
+
+Wyloguj się i zaloguj na konto szkoleniowe. Na pulpicie powinny być tylko: Kosz, Ten komputer, Eksplorator plików, Firefox, Chrome, Edge i folder Pliki testowe.
+
+## Wyłączanie i włączanie
+
+| | Windows | Linux |
+|---|---|---|
+| Sprzątanie pulpitu | **Menedżer zadań → Aplikacje autostartu → „Sprzątanie pulpitu” → Wyłącz** (wpis może się nazywać „Windows PowerShell”) | Ustawienia → Sesja i uruchamianie (XFCE) / Aplikacje startowe → odznacz „Sprzątanie pulpitu” |
+| Kontrola aplikacji przy starcie | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Wyłącz | `sudo systemctl disable sala-szkolen-kontrola` |
+
+Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administratora.
+
+## Typowe sytuacje
+
+**Chcę zmienić pliki testowe.** Podmień pliki w `wzorzec/Pliki testowe/` i zainstaluj ponownie (sposób A lub B). Albo podmień je bezpośrednio w `C:\ProgramData\SalaSzkolen\wzorzec\Pliki testowe\` (Linux: `/opt/sala-szkolen/wzorzec/...`).
+
+**Wyszła nowa wersja EZD RP, trzeba zaktualizować QuickScan i NASK Desk.** W PowerShell jako administrator:
+
+```powershell
+& "C:\ProgramData\SalaSzkolen\instaluj.ps1" -Aktualizuj
+```
+
+QuickScan powinien być w tej samej wersji co EZD RP. Skrypt zawsze pobiera aktualną wersję z serwera NASK.
+
+**Chcę to wszystko usunąć.** W PowerShell jako administrator:
+
+```powershell
+& "C:\ProgramData\SalaSzkolen\instaluj.ps1" -Odinstaluj
+```
+
+Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostają zainstalowane.
+
+## Logi
+
+| Co | Windows | Linux |
+|---|---|---|
+| Sprzątanie | `%LOCALAPPDATA%\SalaSzkolen\sprzatanie.log` (osobno dla każdego konta) | `~/.cache/sala-szkolen/sprzatanie.log` |
+| Instalacja / kontrola | `C:\ProgramData\SalaSzkolen\logi\` | `journalctl -u sala-szkolen-kontrola` |
+
+## Ograniczenia
+
+- **NASK Desk i QuickScan działają tylko w Windows.** NASK nie wydaje wersji na Linuksa. Na Linuksie instalują się tylko przeglądarki, a EZD RP działa w przeglądarce bez skanowania i podpisu.
+- NASK zaleca do NASK Desk **Windows 11 64-bit i Microsoft Office 2021**. Office trzeba zainstalować samemu, bo wymaga licencji.
+- QuickScan potrzebuje skanera **TWAIN** z oryginalnym sterownikiem producenta. Sterownika skrypt nie instaluje.
+- Windows nie pozwala ustalić z góry położenia ikon na pulpicie. Zostaje tylko 7 ikon, więc i tak będą ułożone porządnie.
+- Plik otwarty w chwili logowania (rzadkie) nie zostanie usunięty. Zniknie przy następnym logowaniu, a w logu będzie wpis.
+- Linux: obsługiwane Debian, Ubuntu, Mint, Kali (apt) i Fedora (dnf). Chrome i Edge tylko na 64-bit x86.

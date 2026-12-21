@@ -1,0 +1,6 @@
+*.cmd text eol=crlf
+*.sh  text eol=lf
+*.zip binary
+*.pdf binary
+*.docx binary
+*.xlsx binary

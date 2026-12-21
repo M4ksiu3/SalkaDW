@@ -1,0 +1,204 @@
+#!/bin/bash
+# =====================================================================
+#  SalaSzkolen - INSTALACJA (Linux: Debian/Ubuntu/Mint/Kali albo Fedora)
+#  Uruchamiać jako root (sudo).
+#
+#  sudo bash instaluj.sh              pełna instalacja
+#  sudo bash instaluj.sh --kontrola   tylko doinstalowanie brakujących aplikacji
+#                                     (uruchamia to usługa przy starcie)
+#  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie i usługę startową
+#
+#  Uwaga: NASK Desk i QuickScan istnieją tylko dla Windows - tu się nie instalują.
+# =====================================================================
+set -uo pipefail
+
+DOCELOWY=/opt/sala-szkolen
+AUTOSTART=/etc/xdg/autostart/sala-szkolen-sprzatanie.desktop
+USLUGA=/etc/systemd/system/sala-szkolen-kontrola.service
+FOLDER_SKRYPTU="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FOLDER_PACZKI="$(dirname "$FOLDER_SKRYPTU")"
+
+TRYB=pelny
+case "${1:-}" in
+    --kontrola)   TRYB=kontrola ;;
+    --odinstaluj) TRYB=odinstaluj ;;
+    "") ;;
+    *) echo "Nieznany parametr: $1"; exit 1 ;;
+esac
+
+if [ "$(id -u)" -ne 0 ]; then echo "Uruchom jako root: sudo bash $0" >&2; exit 1; fi
+
+napisz() { echo "$(date +%T)  $*"; }
+BLEDY=()
+
+# =====================================================================
+if [ "$TRYB" = odinstaluj ]; then
+    systemctl disable --now sala-szkolen-kontrola.service 2>/dev/null
+    rm -f "$AUTOSTART" "$USLUGA"
+    systemctl daemon-reload 2>/dev/null
+    rm -rf "$DOCELOWY"
+    napisz "Usunięto sprzątanie i usługę. Aplikacje zostały zainstalowane."
+    exit 0
+fi
+
+# =====================================================================
+#  1. Kopiowanie plików do /opt/sala-szkolen
+# =====================================================================
+if [ "$TRYB" = pelny ]; then
+    if [ ! -d "$FOLDER_PACZKI/wzorzec/Pliki testowe" ]; then
+        echo "Nie widzę $FOLDER_PACZKI/wzorzec/Pliki testowe - uruchamiasz z pełnej paczki?" >&2
+        exit 1
+    fi
+    napisz "Kopiuję pliki do $DOCELOWY"
+    mkdir -p "$DOCELOWY"
+    install -m 0755 "$FOLDER_SKRYPTU/instaluj.sh"   "$DOCELOWY/instaluj.sh"
+    install -m 0755 "$FOLDER_SKRYPTU/sprzatanie.sh" "$DOCELOWY/sprzatanie.sh"
+    install -m 0644 "$FOLDER_SKRYPTU/ustawienia.conf" "$DOCELOWY/ustawienia.conf"
+    rm -rf "$DOCELOWY/wzorzec"
+    cp -r "$FOLDER_PACZKI/wzorzec" "$DOCELOWY/wzorzec"
+    chown -R root:root "$DOCELOWY"
+    find "$DOCELOWY/wzorzec" -type d -exec chmod 0755 {} +
+    find "$DOCELOWY/wzorzec" -type f -exec chmod 0644 {} +
+fi
+
+# shellcheck source=ustawienia.conf
+. "$DOCELOWY/ustawienia.conf"
+[ "$TRYB" = kontrola ] && [ "$KONTROLA_PRZY_STARCIE" != 1 ] && exit 0
+
+# =====================================================================
+#  2. Aplikacje
+# =====================================================================
+if command -v apt-get >/dev/null 2>&1; then MP=apt
+elif command -v dnf >/dev/null 2>&1; then MP=dnf
+else MP=""; BLEDY+=("Nieznany menedżer pakietów - zainstaluj przeglądarki ręcznie."); fi
+
+ARCH="$(uname -m)"
+POBRANE="$(mktemp -d)"
+trap 'rm -rf "$POBRANE"' EXIT
+export DEBIAN_FRONTEND=noninteractive
+
+czekaj_na_internet() {
+    for _ in $(seq 1 30); do
+        getent hosts dl.google.com >/dev/null 2>&1 && return 0
+        sleep 10
+    done
+    return 1
+}
+
+DO_ZROBIENIA=()
+[ "$INSTALUJ_FIREFOX" = 1 ] && ! command -v firefox >/dev/null 2>&1 && ! command -v firefox-esr >/dev/null 2>&1 && DO_ZROBIENIA+=(firefox)
+[ "$INSTALUJ_CHROME" = 1 ]  && ! command -v google-chrome >/dev/null 2>&1 && DO_ZROBIENIA+=(chrome)
+[ "$INSTALUJ_EDGE" = 1 ]    && ! command -v microsoft-edge >/dev/null 2>&1 && DO_ZROBIENIA+=(edge)
+
+if [ ${#DO_ZROBIENIA[@]} -eq 0 ]; then
+    napisz "Wszystkie aplikacje są już zainstalowane."
+elif [ -n "$MP" ]; then
+    napisz "Do zainstalowania: ${DO_ZROBIENIA[*]}"
+    if [ "$TRYB" = kontrola ] && ! czekaj_na_internet; then
+        napisz "Brak internetu - spróbuję przy następnym uruchomieniu."
+        DO_ZROBIENIA=()
+    fi
+    if [ ${#DO_ZROBIENIA[@]} -gt 0 ]; then
+        if [ "$MP" = apt ]; then
+            apt-get update -qq
+            apt-get install -y -qq curl ca-certificates gnupg >/dev/null
+        else
+            dnf install -y -q curl ca-certificates gnupg2 >/dev/null
+        fi
+    fi
+
+    for co in "${DO_ZROBIENIA[@]}"; do
+        napisz "Instaluję: $co"
+        case "$MP:$co" in
+            apt:firefox)
+                apt-get install -y -qq firefox || apt-get install -y -qq firefox-esr || BLEDY+=("Firefox") ;;
+            dnf:firefox)
+                dnf install -y -q firefox || BLEDY+=("Firefox") ;;
+            apt:chrome)
+                if [ "$ARCH" != x86_64 ]; then BLEDY+=("Chrome - tylko komputery 64-bit (x86_64)"); continue; fi
+                curl -fsSL --retry 3 -o "$POBRANE/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+                  && apt-get install -y -qq "$POBRANE/chrome.deb" || BLEDY+=("Chrome") ;;
+            dnf:chrome)
+                if [ "$ARCH" != x86_64 ]; then BLEDY+=("Chrome - tylko komputery 64-bit (x86_64)"); continue; fi
+                dnf install -y -q https://dl.google.com/linux/direct/google-chrome-stable_current_x86_64.rpm || BLEDY+=("Chrome") ;;
+            apt:edge)
+                if [ "$ARCH" != x86_64 ]; then BLEDY+=("Edge - tylko komputery 64-bit (x86_64)"); continue; fi
+                install -d -m 0755 /usr/share/keyrings
+                curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /usr/share/keyrings/microsoft-edge.gpg
+                echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.gpg] https://packages.microsoft.com/repos/edge stable main" \
+                    > /etc/apt/sources.list.d/microsoft-edge.list
+                apt-get update -qq && apt-get install -y -qq microsoft-edge-stable || BLEDY+=("Edge") ;;
+            dnf:edge)
+                if [ "$ARCH" != x86_64 ]; then BLEDY+=("Edge - tylko komputery 64-bit (x86_64)"); continue; fi
+                rpm --import https://packages.microsoft.com/keys/microsoft.asc
+                cat > /etc/yum.repos.d/microsoft-edge.repo <<'EOF'
+[microsoft-edge]
+name=Microsoft Edge
+baseurl=https://packages.microsoft.com/yumrepos/edge
+enabled=1
+gpgcheck=1
+gpgkey=https://packages.microsoft.com/keys/microsoft.asc
+EOF
+                dnf install -y -q microsoft-edge-stable || BLEDY+=("Edge") ;;
+        esac
+    done
+fi
+
+# =====================================================================
+#  3. Autostart sprzątania i usługa kontrolna (tylko pełna instalacja)
+# =====================================================================
+if [ "$TRYB" = pelny ]; then
+    napisz "Dodaję sprzątanie pulpitu do autostartu (wszystkie konta)"
+    mkdir -p "$(dirname "$AUTOSTART")"
+    cat > "$AUTOSTART" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Sprzątanie pulpitu
+Comment=Sprzątanie pulpitu po szkoleniu (SalaSzkolen)
+Exec=/bin/bash $DOCELOWY/sprzatanie.sh
+Icon=edit-clear
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
+EOF
+
+    if command -v systemctl >/dev/null 2>&1; then
+        if [ "$KONTROLA_PRZY_STARCIE" = 1 ]; then
+            napisz "Tworzę usługę sala-szkolen-kontrola (sprawdza aplikacje przy starcie)"
+            cat > "$USLUGA" <<EOF
+[Unit]
+Description=SalaSzkolen - kontrola aplikacji
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $DOCELOWY/instaluj.sh --kontrola
+TimeoutStartSec=2h
+
+[Install]
+WantedBy=multi-user.target
+EOF
+            systemctl daemon-reload
+            systemctl enable sala-szkolen-kontrola.service >/dev/null 2>&1
+        else
+            systemctl disable sala-szkolen-kontrola.service 2>/dev/null
+            rm -f "$USLUGA"
+        fi
+    fi
+fi
+
+# =====================================================================
+echo
+if [ ${#BLEDY[@]} -gt 0 ]; then
+    napisz "ZAKOŃCZONO Z BŁĘDAMI:"
+    for b in "${BLEDY[@]}"; do napisz " - $b"; done
+else
+    napisz "ZAKOŃCZONO BEZ BŁĘDÓW."
+fi
+if [ "$TRYB" = pelny ]; then
+    napisz "Pulpit zostanie wyczyszczony przy następnym logowaniu (oprócz kont: $KONTA_POMINIETE)."
+    napisz "NASK Desk i QuickScan działają tylko w Windows - na Linuksie pominięte."
+fi
+[ ${#BLEDY[@]} -gt 0 ] && exit 2
+exit 0
