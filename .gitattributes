@@ -6,3 +6,4 @@
 *.xlsx binary
 *.msi binary
 aplikacje/** -text -diff
+dist/start.cmd -text

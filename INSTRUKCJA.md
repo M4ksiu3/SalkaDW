@@ -112,6 +112,12 @@ irm http://192.168.1.10:8000/start.ps1 | iex
 
 Potwierdź okno „Czy zezwolić…” (UAC). Instalacja trwa kilka minut, bo pobiera około 600 MB. Na końcu zobaczysz **ZAKOŃCZONO BEZ BŁĘDÓW** albo listę błędów.
 
+Albo w **wierszu polecenia (cmd) uruchomionym jako administrator**. Wszystko dzieje się w jednym oknie, a stary folder `C:\ProgramData\SalaSzkolen` zostaje odsunięty na bok:
+
+```bat
+curl -fsSLo "%TEMP%\sala.cmd" https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.cmd && "%TEMP%\sala.cmd"
+```
+
 Z pendrive'a lub udziału: kliknij dwukrotnie **instaluj.cmd**.
 
 ### Linux: jedno polecenie

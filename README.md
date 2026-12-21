@@ -12,6 +12,12 @@ Przy każdym logowaniu skrypt czyści pulpit. Zostają tylko Kosz, Ten komputer,
 irm https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.ps1 | iex
 ```
 
+**Windows, wiersz polecenia (cmd)** jako administrator, bez PowerShella przy pobieraniu:
+
+```bat
+curl -fsSLo "%TEMP%\sala.cmd" https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist/start.cmd && "%TEMP%\sala.cmd"
+```
+
 **Linux** (Debian/Ubuntu/Mint/Kali/Fedora):
 
 ```bash
