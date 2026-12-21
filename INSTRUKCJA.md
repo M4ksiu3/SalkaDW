@@ -4,15 +4,17 @@
 
 **Przy każdym logowaniu** (na każdym koncie oprócz wykluczonych):
 
-1. Usuwa z pulpitu wszystko, co zostawili uczestnicy: kopie dokumentów, nowe foldery, pobrane pliki.
-2. Przywraca folder **Pliki testowe** dokładnie w stanie ze wzorca. Brakujące pliki wracają, zmienione są podmieniane na oryginał, nadmiarowe znikają.
-3. Odtwarza skróty: **Eksplorator plików, Firefox, Google Chrome, Microsoft Edge**.
-4. Włącza ikony **Kosz** i **Ten komputer** i opróżnia Kosz.
+1. Usuwa z pulpitu wszystko, co zostawili uczestnicy: dokumenty (`.odt`, `.docx`, `.txt`, `.pdf`...), pobrane pliki, nowe foldery, skróty do dokumentów i stron WWW.
+2. **Skróty do zainstalowanych programów zostają** (OpenOffice, LibreOffice, Chrome, NASK Desk...).
+3. Przywraca folder **Pliki testowe** dokładnie w stanie ze wzorca. Brakujące pliki wracają, zmienione są podmieniane na oryginał, nadmiarowe znikają.
+4. Odtwarza skróty: **Eksplorator plików, Firefox, Google Chrome, Microsoft Edge** (Linux także LibreOffice i OpenOffice), jeśli nie ma ich już na pulpicie publicznym.
+5. Włącza ikony **Kosz** i **Ten komputer** i opróżnia Kosz.
+6. Ustawia **tapetę MADKOM** (`wzorzec/tapeta-madkom.jpg`).
 
 **Przy starcie komputera** (Windows: zadanie systemowe, Linux: usługa systemd):
 
 - Sprawdza, czy aplikacje są zainstalowane, i doinstalowuje brakujące.
-- Czyści pulpit publiczny (Windows), na który instalatory wrzucają swoje ikony.
+- Porządkuje pulpit publiczny (Windows): skróty do programów zostają, inne pliki znikają.
 
 Aplikacje (Windows):
 
@@ -22,6 +24,8 @@ Aplikacje (Windows):
 | QuickScan (x64) | https://pliki.ezdrp.eadministracja.nask.pl/quickscan.zip | **wymaga .NET 10 Desktop Runtime x64**, instalowany automatycznie |
 | .NET 10 Desktop Runtime x64 | aka.ms (Microsoft) | dla QuickScan |
 | Firefox, Chrome, Edge | oficjalne instalatory MSI | Edge zwykle już jest w Windows |
+| LibreOffice | download.documentfoundation.org, najnowsza wersja stabilna (MSI, ok. 375 MB) | skrót na pulpicie; nie przejmuje plików Microsoft Office |
+| Apache OpenOffice | archive.apache.org, najnowsza wersja, polska (ok. 140 MB) | skrót na pulpicie; doinstalowuje Visual C++ 2008 |
 | Madkom Sygnatura 1.2.2 (Komponent SIDAS Podpis Elektroniczny) | z paczki: `aplikacje/MadkomSygnaturaSetup-v1.2.2-x64.msi` | bez internetu; instaluje się dla wszystkich kont, z autostartem; doinstalowuje się też nowsza wersja z paczki |
 
 Na Linuksie Madkom Sygnatura (plik `aplikacje/MadkomSygnatura-v1.2.2`) trafia do `/opt/madkom-sygnatura`, dostaje skrót w menu i uruchamia się przy logowaniu (ikona w zasobniku systemowym). Tylko 64-bit (x86_64).
@@ -130,7 +134,7 @@ Z pendrive'a: `sudo bash SalaSzkolen/linux/instaluj.sh`.
 
 ### Sprawdzenie
 
-Wyloguj się i zaloguj na konto szkoleniowe. Na pulpicie powinny być tylko: Kosz, Ten komputer, Eksplorator plików, Firefox, Chrome, Edge i folder Pliki testowe.
+Wyloguj się i zaloguj na konto szkoleniowe. Na pulpicie powinny być: tapeta MADKOM, Kosz, Ten komputer, Eksplorator plików, przeglądarki, skróty do programów (OpenOffice, LibreOffice...) i folder Pliki testowe. Plik albo folder utworzony na pulpicie zniknie przy następnym logowaniu.
 
 ## Wyłączanie i włączanie
 
@@ -142,6 +146,10 @@ Wyloguj się i zaloguj na konto szkoleniowe. Na pulpicie powinny być tylko: Kos
 Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administratora.
 
 ## Typowe sytuacje
+
+**Na pulpicie ma zostać jakiś plik (np. skrót do strony EZD).** Dopisz jego nazwę w ustawieniach: Windows `ZachowajNaPulpicie = @('EZD RP.url')`, Linux `ZACHOWAJ_NA_PULPICIE="ezd-rp.desktop"`.
+
+**Nie chcę tapety MADKOM.** Ustaw `Tapeta = $false` (Linux: `TAPETA=0`). Inną tapetę podmienisz w `wzorzec/tapeta-madkom.jpg` (ta sama nazwa).
 
 **Chcę zmienić pliki testowe.** Podmień pliki w `wzorzec/Pliki testowe/` i zainstaluj ponownie (sposób A lub B). Albo podmień je bezpośrednio w `C:\Program Files\SalaSzkolen\wzorzec\Pliki testowe\` (Linux: `/opt/sala-szkolen/wzorzec/...`).
 

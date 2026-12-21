@@ -1,0 +1,12 @@
+﻿MADKOM - PLIK TESTOWY
+=====================
+
+To jest notatka testowa do ćwiczeń w sali szkoleniowej MADKOM.
+Możesz ją dowolnie zmieniać - po ponownym zalogowaniu wróci do stanu początkowego.
+
+Zadania do wykonania:
+  1. Dodaj nowy wiersz z dzisiejszą datą.
+  2. Zapisz plik pod inną nazwą na pulpicie.
+  3. Wyślij plik jako załącznik w systemie SIDAS EZD.
+
+Zażółć gęślą jaźń - test polskich znaków.

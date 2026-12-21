@@ -142,6 +142,8 @@ DO_ZROBIENIA=()
 [ "$INSTALUJ_FIREFOX" = 1 ] && ! command -v firefox >/dev/null 2>&1 && ! command -v firefox-esr >/dev/null 2>&1 && DO_ZROBIENIA+=(firefox)
 [ "$INSTALUJ_CHROME" = 1 ]  && ! command -v google-chrome >/dev/null 2>&1 && DO_ZROBIENIA+=(chrome)
 [ "$INSTALUJ_EDGE" = 1 ]    && ! command -v microsoft-edge >/dev/null 2>&1 && DO_ZROBIENIA+=(edge)
+[ "${INSTALUJ_LIBREOFFICE:-0}" = 1 ] && ! command -v libreoffice >/dev/null 2>&1 && DO_ZROBIENIA+=(libreoffice)
+[ "${INSTALUJ_OPENOFFICE:-0}" = 1 ]  && [ ! -x /opt/openoffice4/program/soffice ] && DO_ZROBIENIA+=(openoffice)
 
 if [ ${#DO_ZROBIENIA[@]} -eq 0 ]; then
     napisz "Wszystkie aplikacje są już zainstalowane."
@@ -181,6 +183,33 @@ elif [ -n "$MP" ]; then
                 echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.gpg] https://packages.microsoft.com/repos/edge stable main" \
                     > /etc/apt/sources.list.d/microsoft-edge.list
                 apt-get update -qq && apt-get install -y -qq microsoft-edge-stable || BLEDY+=("Edge") ;;
+            apt:libreoffice)
+                apt-get install -y -qq libreoffice || BLEDY+=("LibreOffice")
+                apt-get install -y -qq libreoffice-l10n-pl >/dev/null 2>&1 || true ;;
+            dnf:libreoffice)
+                dnf install -y -q libreoffice || BLEDY+=("LibreOffice")
+                dnf install -y -q libreoffice-langpack-pl >/dev/null 2>&1 || true ;;
+            *:openoffice)
+                if [ "$ARCH" != x86_64 ]; then BLEDY+=("OpenOffice - tylko komputery 64-bit (x86_64)"); continue; fi
+                # Najnowsza wersja z archiwum Apache (np. 4.1.17), paczki deb albo rpm po polsku
+                WERSJA_OO="$(curl -fsSL https://archive.apache.org/dist/openoffice/ | grep -oE 'href="4\.[0-9]+\.[0-9]+/"' \
+                             | grep -oE '4\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)"
+                if [ -z "$WERSJA_OO" ]; then BLEDY+=("OpenOffice - nie znalazłem wersji na archive.apache.org"); continue; fi
+                TYP=deb; [ "$MP" = dnf ] && TYP=rpm
+                ADRES_OO="https://archive.apache.org/dist/openoffice/$WERSJA_OO/binaries/pl/Apache_OpenOffice_${WERSJA_OO}_Linux_x86-64_install-${TYP}_pl.tar.gz"
+                mkdir -p "$POBRANE/oo"
+                if ! curl -fsSL --retry 3 -o "$POBRANE/oo.tar.gz" "$ADRES_OO" || ! tar -xzf "$POBRANE/oo.tar.gz" -C "$POBRANE/oo"; then
+                    BLEDY+=("OpenOffice - pobieranie $ADRES_OO"); continue
+                fi
+                if [ "$TYP" = deb ]; then
+                    mapfile -t PAKIETY < <(find "$POBRANE/oo" -path '*DEBS*' -name '*.deb' | grep -v 'desktop-integration')
+                    mapfile -t MENU < <(find "$POBRANE/oo" -path '*desktop-integration*' -name '*debian-menus*.deb')
+                    dpkg -i "${PAKIETY[@]}" "${MENU[@]}" >/dev/null || BLEDY+=("OpenOffice $WERSJA_OO")
+                else
+                    mapfile -t PAKIETY < <(find "$POBRANE/oo" -path '*RPMS*' -name '*.rpm' | grep -v 'desktop-integration')
+                    mapfile -t MENU < <(find "$POBRANE/oo" -path '*desktop-integration*' -name '*redhat-menus*.rpm')
+                    dnf install -y -q "${PAKIETY[@]}" "${MENU[@]}" || BLEDY+=("OpenOffice $WERSJA_OO")
+                fi ;;
             dnf:edge)
                 if [ "$ARCH" != x86_64 ]; then BLEDY+=("Edge - tylko komputery 64-bit (x86_64)"); continue; fi
                 rpm --import https://packages.microsoft.com/keys/microsoft.asc

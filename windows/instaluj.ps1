@@ -44,7 +44,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (6)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (7)' 'DarkGray'
 
 # =====================================================================
 #  ODINSTALOWANIE
@@ -252,6 +252,16 @@ function Rozpakuj-Msi([string]$zip, [string]$folder) {
     return $msi.FullName
 }
 
+function Najnowsza-Wersja([string]$katalog, [string]$wzor) {
+    # Czyta listę folderów z wersjami (np. 26.8.3/) i zwraca najwyższą
+    $html = Join-Path $Pobrane 'lista.html'
+    Pobierz $katalog $html
+    $tekst = Get-Content -LiteralPath $html -Raw
+    $wersje = [regex]::Matches($tekst, $wzor) | ForEach-Object { [version]$_.Groups[1].Value }
+    if (-not $wersje) { throw "Nie znalazłem wersji na stronie $katalog" }
+    return ($wersje | Sort-Object -Descending | Select-Object -First 1)
+}
+
 function Czekaj-Na-Internet {
     for ($i = 0; $i -lt 30; $i++) {
         try { [void][System.Net.Dns]::GetHostAddresses('pliki.ezdrp.eadministracja.nask.pl'); return $true } catch { Start-Sleep -Seconds 10 }
@@ -270,6 +280,8 @@ function Istnieje([string[]]$sciezki) { foreach ($s in $sciezki) { if (Test-Path
 $jestDotNet     = Test-Path "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDesktop.App\10.*"
 $jestNaskDesk   = [bool](Zainstalowane 'Nask*Desk*' | Where-Object { $_.DisplayVersion -notlike '1.*' })
 $jestQuickScan  = [bool](Zainstalowane 'QuickScan*')
+$jestLibre      = [bool](Zainstalowane 'LibreOffice*')
+$jestOpen       = [bool](Zainstalowane '*OpenOffice*')
 
 # Madkom Sygnatura: instalator z paczki, np. MadkomSygnaturaSetup-v1.2.2-x64.msi.
 # Instalujemy, gdy jej nie ma albo zainstalowana wersja jest starsza niż w paczce.
@@ -289,6 +301,8 @@ if ($Ustawienia.InstalujChrome    -and -not (Istnieje $sciezkiChrome))      { $d
 if ($Ustawienia.InstalujEdge      -and -not (Istnieje $sciezkiEdge))        { $doZrobienia += 'Edge' }
 if ($Ustawienia.InstalujNaskDesk  -and ($Aktualizuj -or -not $jestNaskDesk))  { $doZrobienia += 'NaskDesk' }
 if ($Ustawienia.InstalujQuickScan -and ($Aktualizuj -or -not $jestQuickScan)) { $doZrobienia += 'QuickScan' }
+if ($Ustawienia.InstalujLibreOffice -and -not $jestLibre)                 { $doZrobienia += 'LibreOffice' }
+if ($Ustawienia.InstalujOpenOffice  -and -not $jestOpen)                  { $doZrobienia += 'OpenOffice' }
 if ($Ustawienia.InstalujSygnatura) {
     if (-not $msiSygnatura) { $Bledy.Add('Madkom Sygnatura - brak instalatora MadkomSygnaturaSetup-v*.msi w folderze aplikacje paczki') }
     elseif (-not $jestSygnatura) { $doZrobienia += 'Sygnatura' }
@@ -356,6 +370,31 @@ foreach ($co in $doZrobienia) {
                 Pobierz $Adresy.QuickScan $zip
                 Instaluj-Msi (Rozpakuj-Msi $zip (Join-Path $Pobrane 'quickscan')) 'QuickScan' @('ALLUSERS=1')
             }
+            'LibreOffice' {
+                $v = Najnowsza-Wersja $Adresy.LibreOffice 'href="(\d+\.\d+\.\d+)/"'
+                Napisz "LibreOffice $v" 'Cyan'
+                $msi = Join-Path $Pobrane 'libreoffice.msi'
+                Pobierz "$($Adresy.LibreOffice)$v/win/x86_64/LibreOffice_$($v)_Win_x86-64.msi" $msi
+                # skrót na pulpicie publicznym; bez przejmowania plików Microsoft Office
+                Instaluj-Msi $msi 'LibreOffice' @('ALLUSERS=1', 'CREATEDESKTOPLINK=1', 'REGISTER_NO_MSO_TYPES=1',
+                                                  'ISCHECKFORPRODUCTUPDATES=0', 'QUICKSTART=0', 'REBOOTYESNO=No')
+            }
+            'OpenOffice' {
+                $v = Najnowsza-Wersja $Adresy.OpenOffice 'href="(4\.\d+\.\d+)/"'
+                Napisz "Apache OpenOffice $v (polski)" 'Cyan'
+                $exe = Join-Path $Pobrane 'openoffice.exe'
+                Pobierz "$($Adresy.OpenOffice)$v/binaries/pl/Apache_OpenOffice_$($v)_Win_x86_install_pl.exe" $exe
+                # Instalator to opakowanie NSIS: najpierw tylko rozpakowanie (/EXTRACTONLY=ON),
+                # potem biblioteki Visual C++ 2008 i cicha instalacja MSI z własnym dziennikiem.
+                $folderOO = Join-Path $Pobrane 'openoffice'
+                Remove-Item -LiteralPath $folderOO -Recurse -Force -ErrorAction SilentlyContinue
+                Start-Process -FilePath $exe -ArgumentList '/S', '/EXTRACTONLY=ON', "/D=$folderOO" -Wait | Out-Null
+                $msiOO = Get-ChildItem -LiteralPath $folderOO -Filter 'openoffice*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
+                if (-not $msiOO) { throw "Nie udało się rozpakować instalatora OpenOffice do $folderOO" }
+                $vc = Join-Path $folderOO 'redist\vcredist_x86.exe'
+                if (Test-Path -LiteralPath $vc) { Start-Process -FilePath $vc -ArgumentList '/q', '/norestart' -Wait | Out-Null }
+                Instaluj-Msi $msiOO.FullName 'OpenOffice' @('ALLUSERS=1', 'CREATEDESKTOPLINK=1', 'REBOOT=ReallySuppress')
+            }
             'Sygnatura' {
                 Napisz "Madkom Sygnatura (SIDAS Podpis Elektroniczny) $wersjaSygnatury" 'Cyan'
                 # ADDLOCAL=ALL - razem z autostartem komponentu przy starcie Windows
@@ -376,10 +415,17 @@ New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Force | Out-Null
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -Value 0 -Type DWord
 
 if ($Ustawienia.CzyscPulpitPubliczny) {
+    # Skróty do programów zostają (instalatory kładą tu Chrome, OpenOffice, LibreOffice...),
+    # usuwane są inne pliki i foldery.
     $publiczny = [Environment]::GetFolderPath('CommonDesktopDirectory')
+    $powlokaP = New-Object -ComObject WScript.Shell
     Get-ChildItem -LiteralPath $publiczny -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -ne 'desktop.ini' } |
         ForEach-Object {
+            if (-not $_.PSIsContainer -and $_.Extension -in '.lnk', '.appref-ms') {
+                $cel = if ($_.Extension -eq '.lnk') { $powlokaP.CreateShortcut($_.FullName).TargetPath } else { '' }
+                if (-not $cel -or ($cel -match '\.(exe|msc|cpl)$' -and (Test-Path -LiteralPath $cel))) { return }
+            }
             Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
             Napisz "Pulpit publiczny: usunięto $($_.Name)"
         }

@@ -64,6 +64,11 @@ declare -A SKROTY=()   # nazwa pliku na pulpicie -> źródłowy plik .desktop
 [ "$SKROT_FIREFOX" = 1 ] && z=$(znajdz_desktop firefox.desktop firefox-esr.desktop firefox_firefox.desktop org.mozilla.firefox.desktop) && SKROTY["firefox.desktop"]="$z"
 [ "$SKROT_CHROME" = 1 ]  && z=$(znajdz_desktop google-chrome.desktop) && SKROTY["google-chrome.desktop"]="$z"
 [ "$SKROT_EDGE" = 1 ]    && z=$(znajdz_desktop microsoft-edge.desktop) && SKROTY["microsoft-edge.desktop"]="$z"
+[ "${SKROT_LIBREOFFICE:-0}" = 1 ] && z=$(znajdz_desktop libreoffice-startcenter.desktop org.libreoffice.LibreOffice.desktop) && SKROTY["libreoffice.desktop"]="$z"
+if [ "${SKROT_OPENOFFICE:-0}" = 1 ]; then
+    if z=$(znajdz_desktop openoffice4-startcenter.desktop); then SKROTY["openoffice.desktop"]="$z"
+    elif [ -f /opt/openoffice4/share/xdg/startcenter.desktop ]; then SKROTY["openoffice.desktop"]=/opt/openoffice4/share/xdg/startcenter.desktop; fi
+fi
 
 MENEDZER_PLIKOW=""
 for p in thunar nautilus nemo caja dolphin pcmanfm-qt pcmanfm; do
@@ -90,16 +95,26 @@ else
         < <(find "$ZRODLO_PLIKOW" -mindepth 1 -maxdepth 1 -print0)
 fi
 
+for n in ${ZACHOWAJ_NA_PULPICIE:-}; do DOZWOLONE+=("$n"); done
+
 dozwolony() {
     local x
     for x in "${DOZWOLONE[@]}"; do [ "$x" = "$1" ] && return 0; done
     return 1
 }
 
+# Skrót do programu: plik .desktop typu Application (nie Link do strony czy dokumentu)
+skrot_programu() {
+    [ "${ZACHOWAJ_SKROTY_PROGRAMOW:-1}" = 1 ] || return 1
+    case "$1" in *.desktop) ;; *) return 1 ;; esac
+    [ -f "$1" ] && grep -q '^Type=Application' "$1"
+}
+
 # --- 1. Usuwanie wszystkiego spoza listy ---------------------------------
 while IFS= read -r -d '' el; do
     nazwa="$(basename "$el")"
     dozwolony "$nazwa" && continue
+    skrot_programu "$el" && continue
     if rm -rf -- "$el"; then zapisz "Usunięto: $nazwa"; else zapisz "NIE udało się usunąć: $nazwa"; fi
 done < <(find "$PULPIT" -mindepth 1 -maxdepth 1 -print0)
 
@@ -206,6 +221,37 @@ if [ "$OPROZNIJ_KOSZ" = 1 ]; then
     rm -rf -- "$KOSZ/files" "$KOSZ/info" "$KOSZ/expunged" 2>/dev/null
     mkdir -p "$KOSZ/files" "$KOSZ/info"
     zapisz "Kosz opróżniony."
+fi
+
+# --- 6. Tapeta -----------------------------------------------------------
+TAPETA_PLIK="$WZORZEC/tapeta-madkom.jpg"
+if [ "${TAPETA:-1}" = 1 ] && [ -f "$TAPETA_PLIK" ]; then
+    case "$PULPIT_SRODOWISKO" in
+        *xfce*)
+            if command -v xfconf-query >/dev/null 2>&1; then
+                WLASCIWOSCI="$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep '/last-image$')"
+                [ -z "$WLASCIWOSCI" ] && WLASCIWOSCI="/backdrop/screen0/monitor0/workspace0/last-image"
+                for w in $WLASCIWOSCI; do
+                    xfconf-query -c xfce4-desktop -p "$w" -n -t string -s "$TAPETA_PLIK" 2>/dev/null \
+                        || xfconf-query -c xfce4-desktop -p "$w" -s "$TAPETA_PLIK" 2>/dev/null
+                    xfconf-query -c xfce4-desktop -p "${w%last-image}image-style" -n -t int -s 5 2>/dev/null \
+                        || xfconf-query -c xfce4-desktop -p "${w%last-image}image-style" -s 5 2>/dev/null
+                done
+            fi ;;
+        *cinnamon*)
+            gset org.cinnamon.desktop.background picture-uri "file://$TAPETA_PLIK"
+            gset org.cinnamon.desktop.background picture-options zoom ;;
+        *mate*)
+            gset org.mate.background picture-filename "$TAPETA_PLIK"
+            gset org.mate.background picture-options zoom ;;
+        *kde*|*plasma*)
+            command -v plasma-apply-wallpaperimage >/dev/null 2>&1 && plasma-apply-wallpaperimage "$TAPETA_PLIK" >/dev/null 2>&1 ;;
+        *)
+            gset org.gnome.desktop.background picture-uri "file://$TAPETA_PLIK"
+            gset org.gnome.desktop.background picture-uri-dark "file://$TAPETA_PLIK"
+            gset org.gnome.desktop.background picture-options zoom ;;
+    esac
+    zapisz "Ustawiono tapetę MADKOM."
 fi
 
 # Odświeżenie pulpitu XFCE

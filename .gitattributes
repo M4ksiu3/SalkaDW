@@ -7,3 +7,4 @@
 *.msi binary
 aplikacje/** -text -diff
 dist/start.cmd -text
+wzorzec/** -text -diff

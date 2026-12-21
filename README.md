@@ -1,6 +1,8 @@
 # SalkaDW: sprzątanie pulpitu w sali szkoleniowej
 
-Przy każdym logowaniu skrypt czyści pulpit. Zostają tylko Kosz, Ten komputer, Eksplorator plików, Firefox, Chrome, Edge i folder **Pliki testowe**, przywracany ze wzorca. Przy starcie komputera skrypt doinstalowuje brakujące aplikacje: przeglądarki, .NET 10 Desktop Runtime, NASK Desk 2.0, QuickScan (EZD RP) i **Madkom Sygnatura** (SIDAS Podpis Elektroniczny, Windows i Linux, instalowany z paczki).
+Przy każdym logowaniu skrypt czyści pulpit i ustawia tapetę MADKOM. Znikają pliki i foldery utworzone przez uczestników (`.odt`, `.txt`, `.pdf`, pobrane pliki, nowe foldery). Zostają Kosz, Ten komputer, Eksplorator plików, przeglądarki, skróty do zainstalowanych programów i folder **Pliki testowe**, przywracany ze wzorca. Pliki testowe z logo MADKOM są w formatach: docx, xlsx, odt, ods, odp, pptx, rtf, txt, csv, pdf, png i jpg.
+
+Przy starcie komputera skrypt doinstalowuje brakujące aplikacje: przeglądarki, **LibreOffice**, **Apache OpenOffice**, .NET 10 Desktop Runtime, NASK Desk 2.0, QuickScan (EZD RP) i **Madkom Sygnatura** (SIDAS Podpis Elektroniczny, Windows i Linux, instalowany z paczki).
 
 > **Uwaga:** skrypt kasuje wszystko z pulpitu na każdym koncie poza wykluczonymi w ustawieniach (`KontaPominiete`). Nie instaluj go na komputerze z ważnymi plikami na pulpicie.
 

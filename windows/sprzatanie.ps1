@@ -3,11 +3,13 @@
 #  Uruchamia się przy każdym logowaniu (folder Autostart),
 #  na koncie zalogowanego użytkownika, bez uprawnień administratora.
 #
-#  1. Usuwa z pulpitu wszystko, czego nie ma na liście dozwolonych.
+#  1. Usuwa z pulpitu pliki i foldery użytkowników (dokumenty, pobrane pliki, nowe
+#     foldery, skróty do dokumentów). Skróty do zainstalowanych programów zostają.
 #  2. Przywraca pliki testowe dokładnie takie jak we wzorcu.
 #  3. Odtwarza skróty: Eksplorator, Firefox, Chrome, Edge.
 #  4. Włącza ikony Kosz i Ten komputer.
 #  5. Opróżnia Kosz (jeśli tak ustawiono).
+#  6. Ustawia tapetę MADKOM (jeśli tak ustawiono).
 #
 #  Wyłączenie: Menedżer zadań > Aplikacje autostartu > "Sprzątanie pulpitu" > Wyłącz
 # =====================================================================
@@ -69,10 +71,46 @@ if ($Ustawienia.SkrotEdge) {
                                               "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
 }
 
+# --- Skróty do programów ---------------------------------------------------
+# Skrót zostaje, jeśli prowadzi do zainstalowanego programu (.exe/.msc/.cpl poza pulpitem)
+# albo do aplikacji ze Sklepu / elementu systemu (skrót bez ścieżki docelowej).
+# Skróty do dokumentów, folderów i stron WWW (.url) są usuwane jak inne pliki.
+$Powloka = New-Object -ComObject WScript.Shell
+function Cel-Skrotu([string]$sciezka) {
+    try { return $Powloka.CreateShortcut($sciezka).TargetPath } catch { return $null }
+}
+function Skrot-Programu($el) {
+    if ($el.PSIsContainer) { return $false }
+    switch ($el.Extension.ToLower()) {
+        '.appref-ms' { return $true }
+        '.lnk' {
+            $cel = Cel-Skrotu $el.FullName
+            if ([string]::IsNullOrEmpty($cel)) { return $true }
+            if ($cel -notmatch '\.(exe|msc|cpl)$') { return $false }
+            if ($cel.StartsWith($Pulpit, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+            return (Test-Path -LiteralPath $cel)
+        }
+    }
+    return $false
+}
+
+# Programy, które mają już skrót na pulpicie publicznym (np. Chrome z instalatora) -
+# nie dokładamy drugiego takiego samego skrótu na pulpicie użytkownika.
+$CeleNaPublicznym = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+$PulpitPubliczny = [Environment]::GetFolderPath('CommonDesktopDirectory')
+Get-ChildItem -LiteralPath $PulpitPubliczny -Filter '*.lnk' -Force -ErrorAction SilentlyContinue | ForEach-Object {
+    $c = Cel-Skrotu $_.FullName
+    if ($c) { [void]$CeleNaPublicznym.Add($c) }
+}
+foreach ($nazwa in @($Skroty.Keys)) {
+    if ($Skroty[$nazwa] -and $CeleNaPublicznym.Contains($Skroty[$nazwa])) { $Skroty[$nazwa] = $null }
+}
+
 # --- Lista rzeczy dozwolonych na pulpicie ------------------------------
 $Dozwolone = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
 [void]$Dozwolone.Add('desktop.ini')
 foreach ($nazwa in $Skroty.Keys) { if ($Skroty[$nazwa]) { [void]$Dozwolone.Add("$nazwa.lnk") } }
+foreach ($nazwa in @($Ustawienia.ZachowajNaPulpicie)) { if ($nazwa) { [void]$Dozwolone.Add($nazwa) } }
 
 $ZrodloPlikow = Join-Path $Wzorzec 'Pliki testowe'
 $NazwaFolderu = $Ustawienia.FolderPlikowTestowych
@@ -82,9 +120,10 @@ if ($NazwaFolderu) {
     Get-ChildItem -LiteralPath $ZrodloPlikow -Force | ForEach-Object { [void]$Dozwolone.Add($_.Name) }
 }
 
-# --- 1. Usuwanie wszystkiego spoza listy -------------------------------
+# --- 1. Usuwanie plików i folderów użytkowników -----------------------
 foreach ($el in Get-ChildItem -LiteralPath $Pulpit -Force -ErrorAction SilentlyContinue) {
     if ($Dozwolone.Contains($el.Name)) { continue }
+    if ($Ustawienia.ZachowajSkrotyProgramow -ne $false -and (Skrot-Programu $el)) { continue }
     try {
         Remove-Item -LiteralPath $el.FullName -Recurse -Force -ErrorAction Stop
         Zapisz "Usunięto: $($el.Name)"
@@ -150,10 +189,9 @@ if (Test-Path -LiteralPath $ZrodloPlikow) {
 }
 
 # --- 3. Skróty ----------------------------------------------------------
-$Powloka = New-Object -ComObject WScript.Shell
 foreach ($nazwa in $Skroty.Keys) {
     $cel = $Skroty[$nazwa]
-    if (-not $cel) { Zapisz "Pomijam skrót $nazwa - program nie jest zainstalowany."; continue }
+    if (-not $cel) { continue }   # brak programu albo skrót jest już na pulpicie publicznym
     try {
         $lnk = $Powloka.CreateShortcut((Join-Path $Pulpit "$nazwa.lnk"))
         $lnk.TargetPath       = $cel
@@ -185,6 +223,25 @@ Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer
 # --- 5. Kosz --------------------------------------------------------------
 if ($Ustawienia.OproznijKosz) {
     try { Clear-RecycleBin -Force -ErrorAction Stop; Zapisz 'Kosz opróżniony.' } catch { }
+}
+
+# --- 6. Tapeta -----------------------------------------------------------
+$Tapeta = Join-Path $Wzorzec 'tapeta-madkom.jpg'
+if ($Ustawienia.Tapeta -ne $false -and (Test-Path -LiteralPath $Tapeta)) {
+    try {
+        $klucz = 'HKCU:\Control Panel\Desktop'
+        Set-ItemProperty -Path $klucz -Name 'WallpaperStyle' -Value '10'   # wypełnienie
+        Set-ItemProperty -Path $klucz -Name 'TileWallpaper'  -Value '0'
+        Add-Type -Namespace SalaSzkolen -Name Tapeta -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+'@
+        # 0x14 = SPI_SETDESKWALLPAPER, 3 = zapisz w profilu i powiadom
+        [void][SalaSzkolen.Tapeta]::SystemParametersInfo(0x14, 0, $Tapeta, 3)
+        Zapisz 'Ustawiono tapetę MADKOM.'
+    } catch {
+        Zapisz "NIE udało się ustawić tapety - $($_.Exception.Message)"
+    }
 }
 
 # --- Odświeżenie pulpitu -------------------------------------------------
