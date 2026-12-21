@@ -75,6 +75,15 @@ if (-not $Kontrola) {
     Remove-Item -LiteralPath (Join-Path $Docelowy 'wzorzec') -Recurse -Force -ErrorAction SilentlyContinue
     Copy-Item -LiteralPath $wzorzecZrodlo -Destination (Join-Path $Docelowy 'wzorzec') -Recurse -Force
 
+    # Instalatory z paczki (Madkom Sygnatura) - kopia zostaje na dysku, żeby kontrola
+    # przy starcie mogła doinstalować aplikację bez pendrive'a i bez internetu
+    $aplikacjeZrodlo = Join-Path $FolderPaczki 'aplikacje'
+    $aplikacjeCel    = Join-Path $Docelowy 'aplikacje'
+    Remove-Item -LiteralPath $aplikacjeCel -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $aplikacjeCel | Out-Null
+    Get-ChildItem -LiteralPath $aplikacjeZrodlo -Filter '*.msi' -ErrorAction SilentlyContinue |
+        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $aplikacjeCel -Force }
+
     # Uprawnienia: administratorzy i SYSTEM - pełne, zwykli użytkownicy - tylko odczyt.
     # (SID-y zamiast nazw, bo w polskim Windows grupy nazywają się inaczej)
     & icacls.exe $Docelowy /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C /Q | Out-Null
@@ -165,6 +174,17 @@ $jestDotNet     = Test-Path "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDe
 $jestNaskDesk   = [bool](Zainstalowane 'Nask*Desk*' | Where-Object { $_.DisplayVersion -notlike '1.*' })
 $jestQuickScan  = [bool](Zainstalowane 'QuickScan*')
 
+# Madkom Sygnatura: instalator z paczki, np. MadkomSygnaturaSetup-v1.2.2-x64.msi.
+# Instalujemy, gdy jej nie ma albo zainstalowana wersja jest starsza niż w paczce.
+function Wersja([string]$tekst) { $v = $null; if ([version]::TryParse($tekst, [ref]$v)) { $v } else { [version]'0.0' } }
+$msiSygnatura = Get-ChildItem -LiteralPath (Join-Path $Docelowy 'aplikacje') -Filter 'MadkomSygnaturaSetup-v*.msi' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '-v(\d+(\.\d+)+)' } |
+    Sort-Object { Wersja ([regex]::Match($_.Name, '-v(\d+(\.\d+)+)').Groups[1].Value) } -Descending |
+    Select-Object -First 1
+$wersjaSygnatury = if ($msiSygnatura) { Wersja ([regex]::Match($msiSygnatura.Name, '-v(\d+(\.\d+)+)').Groups[1].Value) }
+$jestSygnatura  = [bool](Zainstalowane '*SIDAS Podpis Elektroniczny*' |
+                         Where-Object { $wersjaSygnatury -and (Wersja $_.DisplayVersion) -ge $wersjaSygnatury })
+
 $doZrobienia = @()
 if ($Ustawienia.InstalujDotNet    -and -not $jestDotNet)                    { $doZrobienia += 'DotNet' }
 if ($Ustawienia.InstalujFirefox   -and -not (Istnieje $sciezkiFirefox))     { $doZrobienia += 'Firefox' }
@@ -172,14 +192,18 @@ if ($Ustawienia.InstalujChrome    -and -not (Istnieje $sciezkiChrome))      { $d
 if ($Ustawienia.InstalujEdge      -and -not (Istnieje $sciezkiEdge))        { $doZrobienia += 'Edge' }
 if ($Ustawienia.InstalujNaskDesk  -and ($Aktualizuj -or -not $jestNaskDesk))  { $doZrobienia += 'NaskDesk' }
 if ($Ustawienia.InstalujQuickScan -and ($Aktualizuj -or -not $jestQuickScan)) { $doZrobienia += 'QuickScan' }
+if ($Ustawienia.InstalujSygnatura) {
+    if (-not $msiSygnatura) { $Bledy.Add('Madkom Sygnatura - brak instalatora MadkomSygnaturaSetup-v*.msi w folderze aplikacje paczki') }
+    elseif (-not $jestSygnatura) { $doZrobienia += 'Sygnatura' }
+}
 
 if ($doZrobienia.Count -eq 0) {
     Napisz 'Wszystkie aplikacje są już zainstalowane.' 'Green'
 } else {
     Napisz "Do zainstalowania: $($doZrobienia -join ', ')" 'Cyan'
-    if ($Kontrola -and -not (Czekaj-Na-Internet)) {
-        Napisz 'Brak internetu - spróbuję przy następnym uruchomieniu.' 'Yellow'
-        $doZrobienia = @()
+    if ($Kontrola -and ($doZrobienia | Where-Object { $_ -ne 'Sygnatura' }) -and -not (Czekaj-Na-Internet)) {
+        Napisz 'Brak internetu - spróbuję przy następnym uruchomieniu (Madkom Sygnatura instaluje się z dysku).' 'Yellow'
+        $doZrobienia = @($doZrobienia | Where-Object { $_ -eq 'Sygnatura' })
     }
 }
 
@@ -234,6 +258,11 @@ foreach ($co in $doZrobienia) {
                 $zip = Join-Path $Pobrane 'quickscan.zip'
                 Pobierz $Adresy.QuickScan $zip
                 Instaluj-Msi (Rozpakuj-Msi $zip (Join-Path $Pobrane 'quickscan')) 'QuickScan' @('ALLUSERS=1')
+            }
+            'Sygnatura' {
+                Napisz "Madkom Sygnatura (SIDAS Podpis Elektroniczny) $wersjaSygnatury" 'Cyan'
+                # ADDLOCAL=ALL - razem z autostartem komponentu przy starcie Windows
+                Instaluj-Msi $msiSygnatura.FullName 'MadkomSygnatura' @('ALLUSERS=1', 'ADDLOCAL=ALL')
             }
         }
     } catch {

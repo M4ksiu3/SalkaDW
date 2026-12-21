@@ -9,12 +9,16 @@
 #  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie i usługę startową
 #
 #  Uwaga: NASK Desk i QuickScan istnieją tylko dla Windows - tu się nie instalują.
+#  Madkom Sygnatura instaluje się z folderu aplikacje/ paczki (bez internetu).
 # =====================================================================
 set -uo pipefail
 
 DOCELOWY=/opt/sala-szkolen
 AUTOSTART=/etc/xdg/autostart/sala-szkolen-sprzatanie.desktop
 USLUGA=/etc/systemd/system/sala-szkolen-kontrola.service
+SYGNATURA_FOLDER=/opt/madkom-sygnatura
+SYGNATURA_MENU=/usr/share/applications/madkom-sygnatura.desktop
+SYGNATURA_AUTOSTART=/etc/xdg/autostart/madkom-sygnatura.desktop
 FOLDER_SKRYPTU="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FOLDER_PACZKI="$(dirname "$FOLDER_SKRYPTU")"
 
@@ -59,6 +63,14 @@ if [ "$TRYB" = pelny ]; then
     chown -R root:root "$DOCELOWY"
     find "$DOCELOWY/wzorzec" -type d -exec chmod 0755 {} +
     find "$DOCELOWY/wzorzec" -type f -exec chmod 0644 {} +
+
+    # Instalator Madkom Sygnatura z paczki - kopia zostaje, żeby kontrola przy starcie
+    # mogła doinstalować aplikację bez pendrive'a i bez internetu
+    rm -rf "$DOCELOWY/aplikacje"
+    mkdir -p "$DOCELOWY/aplikacje"
+    for f in "$FOLDER_PACZKI"/aplikacje/MadkomSygnatura-v*; do
+        [ -f "$f" ] && [[ "$f" != *.msi ]] && install -m 0755 "$f" "$DOCELOWY/aplikacje/"
+    done
 fi
 
 # shellcheck source=ustawienia.conf
@@ -73,6 +85,47 @@ elif command -v dnf >/dev/null 2>&1; then MP=dnf
 else MP=""; BLEDY+=("Nieznany menedżer pakietów - zainstaluj przeglądarki ręcznie."); fi
 
 ARCH="$(uname -m)"
+
+# --- Madkom Sygnatura (z paczki, bez internetu) -------------------------
+# Plik np. MadkomSygnatura-v1.2.2; instalujemy, gdy go nie ma albo w paczce jest inna wersja.
+if [ "${INSTALUJ_SYGNATURA:-0}" = 1 ]; then
+    PLIK_SYGNATURY="$(ls -1 "$DOCELOWY"/aplikacje/MadkomSygnatura-v* 2>/dev/null | grep -v '\.msi$' | sort -V | tail -n 1)"
+    if [ -z "$PLIK_SYGNATURY" ]; then
+        BLEDY+=("Madkom Sygnatura - brak pliku MadkomSygnatura-v* w folderze aplikacje paczki")
+    elif [ "$ARCH" != x86_64 ]; then
+        BLEDY+=("Madkom Sygnatura - tylko komputery 64-bit (x86_64)")
+    else
+        WERSJA_SYGNATURY="${PLIK_SYGNATURY##*-v}"
+        if [ -x "$SYGNATURA_FOLDER/MadkomSygnatura" ] && [ -f "$SYGNATURA_MENU" ] \
+           && [ "$(cat "$SYGNATURA_FOLDER/wersja" 2>/dev/null)" = "$WERSJA_SYGNATURY" ]; then
+            napisz "Madkom Sygnatura $WERSJA_SYGNATURY jest już zainstalowana."
+        else
+            napisz "Instaluję: Madkom Sygnatura $WERSJA_SYGNATURY"
+            skrot_sygnatury() {   # $1 = plik .desktop; menu i autostart (przy logowaniu, jak w Windows)
+                mkdir -p "$(dirname "$1")" && cat > "$1" <<KONIEC && chmod 0644 "$1"
+[Desktop Entry]
+Type=Application
+Name=Madkom Sygnatura
+Comment=SIDAS Podpis Elektroniczny - komponent podpisu (Madkom SA)
+Exec=$SYGNATURA_FOLDER/MadkomSygnatura
+Icon=application-certificate
+Terminal=false
+Categories=Office;
+X-GNOME-Autostart-enabled=true
+KONIEC
+            }
+            if mkdir -p "$SYGNATURA_FOLDER" \
+               && install -m 0755 "$PLIK_SYGNATURY" "$SYGNATURA_FOLDER/MadkomSygnatura" \
+               && skrot_sygnatury "$SYGNATURA_MENU" && skrot_sygnatury "$SYGNATURA_AUTOSTART" \
+               && echo "$WERSJA_SYGNATURY" > "$SYGNATURA_FOLDER/wersja"; then
+                napisz "Madkom Sygnatura - zainstalowano ($SYGNATURA_FOLDER), uruchomi się przy następnym logowaniu."
+            else
+                BLEDY+=("Madkom Sygnatura - nie udało się zainstalować w $SYGNATURA_FOLDER")
+            fi
+        fi
+    fi
+fi
+
 POBRANE="$(mktemp -d)"
 trap 'rm -rf "$POBRANE"' EXIT
 export DEBIAN_FRONTEND=noninteractive

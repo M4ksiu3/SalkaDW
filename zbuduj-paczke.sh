@@ -25,7 +25,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 rm -rf "$DIST"; mkdir -p "$DIST" "$TMP/SalaSzkolen"
-cp -r "$TU/windows" "$TU/linux" "$TU/wzorzec" "$TU/instaluj.cmd" "$TU/INSTRUKCJA.md" "$TMP/SalaSzkolen/"
+cp -r "$TU/windows" "$TU/linux" "$TU/wzorzec" "$TU/aplikacje" "$TU/instaluj.cmd" "$TU/INSTRUKCJA.md" "$TMP/SalaSzkolen/"
 (cd "$TMP" && zip -qr "$DIST/SalaSzkolen.zip" SalaSzkolen)
 
 sed "s|__ADRES_PACZKI__|$ADRES/SalaSzkolen.zip|" "$TU/start.ps1" > "$DIST/start.ps1"

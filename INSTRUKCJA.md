@@ -22,6 +22,9 @@ Aplikacje (Windows):
 | QuickScan (x64) | https://pliki.ezdrp.eadministracja.nask.pl/quickscan.zip | **wymaga .NET 10 Desktop Runtime x64**, instalowany automatycznie |
 | .NET 10 Desktop Runtime x64 | aka.ms (Microsoft) | dla QuickScan |
 | Firefox, Chrome, Edge | oficjalne instalatory MSI | Edge zwykle już jest w Windows |
+| Madkom Sygnatura 1.2.2 (Komponent SIDAS Podpis Elektroniczny) | z paczki: `aplikacje/MadkomSygnaturaSetup-v1.2.2-x64.msi` | bez internetu; instaluje się dla wszystkich kont, z autostartem; doinstalowuje się też nowsza wersja z paczki |
+
+Na Linuksie Madkom Sygnatura (plik `aplikacje/MadkomSygnatura-v1.2.2`) trafia do `/opt/madkom-sygnatura`, dostaje skrót w menu i uruchamia się przy logowaniu (ikona w zasobniku systemowym). Tylko 64-bit (x86_64).
 
 npm ani Node.js nie są potrzebne do żadnej z tych aplikacji.
 
@@ -35,6 +38,7 @@ SalaSzkolen/
 ├── start.ps1, start.sh     ← pobieracze do instalacji jednym poleceniem
 ├── zbuduj-paczke.sh        ← składa paczkę do udostępnienia
 ├── wzorzec/Pliki testowe/  ← TE pliki trafią na pulpit (podmień tu, jeśli trzeba)
+├── aplikacje/             ← Madkom Sygnatura: .msi (Windows) i plik bez rozszerzenia (Linux)
 ├── windows/
 │   ├── ustawienia.ps1      ← USTAWIENIA dla Windows
 │   ├── instaluj.ps1
@@ -135,6 +139,8 @@ Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administrat
 
 **Chcę zmienić pliki testowe.** Podmień pliki w `wzorzec/Pliki testowe/` i zainstaluj ponownie (sposób A lub B). Albo podmień je bezpośrednio w `C:\ProgramData\SalaSzkolen\wzorzec\Pliki testowe\` (Linux: `/opt/sala-szkolen/wzorzec/...`).
 
+**Wyszła nowa wersja Madkom Sygnatura.** Usuń stare pliki z `aplikacje/`, wrzuć nowe z tym samym wzorcem nazwy (`MadkomSygnaturaSetup-vX.Y.Z-x64.msi` i `MadkomSygnatura-vX.Y.Z`), przebuduj paczkę i zainstaluj ponownie. Skrypt sam zauważy nowszą wersję i ją doinstaluje.
+
 **Wyszła nowa wersja EZD RP, trzeba zaktualizować QuickScan i NASK Desk.** W PowerShell jako administrator:
 
 ```powershell
@@ -149,7 +155,7 @@ QuickScan powinien być w tej samej wersji co EZD RP. Skrypt zawsze pobiera aktu
 & "C:\ProgramData\SalaSzkolen\instaluj.ps1" -Odinstaluj
 ```
 
-Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostają zainstalowane.
+Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostają zainstalowane (Madkom Sygnatura też: Windows - Ustawienia > Aplikacje; Linux - `sudo rm -rf /opt/madkom-sygnatura /usr/share/applications/madkom-sygnatura.desktop /etc/xdg/autostart/madkom-sygnatura.desktop`).
 
 ## Logi
 
@@ -160,7 +166,7 @@ Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostaj�
 
 ## Ograniczenia
 
-- **NASK Desk i QuickScan działają tylko w Windows.** NASK nie wydaje wersji na Linuksa. Na Linuksie instalują się tylko przeglądarki, a EZD RP działa w przeglądarce bez skanowania i podpisu.
+- **NASK Desk i QuickScan działają tylko w Windows.** NASK nie wydaje wersji na Linuksa. Na Linuksie instalują się przeglądarki i Madkom Sygnatura, a EZD RP działa w przeglądarce bez skanowania.
 - NASK zaleca do NASK Desk **Windows 11 64-bit i Microsoft Office 2021**. Office trzeba zainstalować samemu, bo wymaga licencji.
 - QuickScan potrzebuje skanera **TWAIN** z oryginalnym sterownikiem producenta. Sterownika skrypt nie instaluje.
 - Windows nie pozwala ustalić z góry położenia ikon na pulpicie. Zostaje tylko 7 ikon, więc i tak będą ułożone porządnie.

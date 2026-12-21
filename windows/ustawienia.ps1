@@ -34,6 +34,7 @@ $Ustawienia = @{
     InstalujDotNet      = $true    # .NET 10 Desktop Runtime x64 (wymagany przez QuickScan)
     InstalujNaskDesk    = $true    # NASK Desk 2.0 (EZD RP)
     InstalujQuickScan   = $true    # QuickScan (EZD RP, skanowanie)
+    InstalujSygnatura   = $true    # Madkom Sygnatura (SIDAS Podpis Elektroniczny) - z paczki, folder aplikacje\
 
     # Sprawdzanie przy starcie komputera, czy aplikacje są zainstalowane
     # (doinstalowuje brakujące, czyści pulpit publiczny).
