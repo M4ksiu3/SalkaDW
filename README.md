@@ -16,6 +16,8 @@ Przy starcie komputera i codziennie o 7:00 skrypt:
 - **sam się aktualizuje** z GitHuba;
 - doinstalowuje brakujące aplikacje: przeglądarki, **LibreOffice**, **Apache OpenOffice**, **Adobe Acrobat Reader**, **7-Zip**, .NET 10 Desktop Runtime, NASK Desk 2.0, QuickScan (EZD RP) i **Madkom Sygnatura** (SIDAS Podpis Elektroniczny, Windows i Linux, instalowany z paczki);
 - pilnuje, żeby Windows Update nie restartował komputera w godzinach szkolenia, a komputer nie usypiał;
+- **synchronizuje zegar** (serwery Głównego Urzędu Miar), bo bez tego nie działa podpis elektroniczny;
+- **co 7 dni czyści pliki tymczasowe** i pamięć podręczną przeglądarek;
 - ustawia domyślne programy: `.odt` otwiera LibreOffice, a PDF Acrobat Reader.
 
 **Wieczorem o 20:00** komputer:

@@ -425,6 +425,33 @@ if [ "${USTAWIENIA_REGIONALNE:-0}" = 1 ]; then
     zapisz "Klawiatura: $UKLAD."
 fi
 
+# --- 12. Raz na kilka dni: pamięć podręczna przeglądarek i miniatury ----------
+# Historia, zakładki i ustawienia przeglądarek zostają - znika tylko pamięć podręczna stron.
+if [ "${CZYSZCZENIE_CO_DNI:-0}" -gt 0 ] 2>/dev/null; then
+    ZNACZNIK="$FOLDER_DZIENNIKA/ostatnie-czyszczenie"
+    OSTATNIO="$(cat "$ZNACZNIK" 2>/dev/null || echo 0)"
+    if [ $(( $(date +%s) - ${OSTATNIO:-0} )) -ge $(( CZYSZCZENIE_CO_DNI * 86400 )) ] 2>/dev/null; then
+        CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
+        DO_USUNIECIA=("$CACHE/thumbnails")
+        for para in google-chrome:chrome chromium:chromium microsoft-edge:msedge; do
+            dziala "${para#*:}" || DO_USUNIECIA+=("$CACHE/${para%%:*}")
+        done
+        if ! dziala firefox && ! dziala firefox-esr && ! dziala firefox-bin; then
+            for f in "$CACHE"/mozilla/firefox/*/cache2 "$HOME"/snap/firefox/common/.cache/mozilla/firefox/*/cache2; do
+                [ -d "$f" ] && DO_USUNIECIA+=("$f")
+            done
+        fi
+        KB=0
+        for f in "${DO_USUNIECIA[@]}"; do
+            [ -e "$f" ] || continue
+            KB=$(( KB + $(du -sk -- "$f" 2>/dev/null | cut -f1) ))
+            rm -rf -- "$f"
+        done
+        date +%s > "$ZNACZNIK"
+        zapisz "Czyszczenie pamięci podręcznej przeglądarek: zwolniono $(( KB / 1024 )) MB."
+    fi
+fi
+
 # Odświeżenie pulpitu XFCE
 case "$PULPIT_SRODOWISKO" in *xfce*) command -v xfdesktop >/dev/null 2>&1 && pgrep -u "$UZYTKOWNIK" xfdesktop >/dev/null && xfdesktop --reload 2>/dev/null ;; esac
 

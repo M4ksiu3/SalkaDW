@@ -78,6 +78,17 @@ $Ustawienia = @{
     UkladKlawiatury     = '0415:00010415'                    # Polski (programisty)
     StrefaCzasowa       = 'Central European Standard Time'   # Warszawa
 
+    # Synchronizacja zegara przy starcie komputera i przy każdej kontroli. Podpis elektroniczny
+    # (Madkom Sygnatura) i logowanie do systemów nie działają, gdy zegar się rozjedzie.
+    # Serwery: Główny Urząd Miar (czas urzędowy w Polsce) i Microsoft. W domenie zegar
+    # ustawia kontroler domeny - wtedy tylko wymuszamy synchronizację.
+    SynchronizujZegar   = $true
+    SerweryCzasu        = 'tempus1.gum.gov.pl, tempus2.gum.gov.pl, time.windows.com'
+
+    # Co ile dni czyścić pliki tymczasowe i pamięć podręczną przeglądarek (historia,
+    # zakładki, ciasteczka nie są ruszane) oraz pliki tymczasowe Windows.  0 = nigdy.
+    CzyszczenieCoDni    = 7
+
     # --- Wyłączanie wieczorem ---------------------------------------
     # O tej godzinie komputer: pobiera nową paczkę (automatyczna aktualizacja), doinstalowuje
     # brakujące aplikacje, instaluje aktualizacje Windows i się wyłącza.

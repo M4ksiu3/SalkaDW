@@ -53,7 +53,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (9)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (10)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -683,6 +683,62 @@ if ($Ustawienia.UstawieniaRegionalne -and $Ustawienia.StrefaCzasowa) {
             Napisz "Strefa czasowa: $($Ustawienia.StrefaCzasowa)" 'Cyan'
         }
     } catch { $Bledy.Add("Strefa czasowa - $($_.Exception.Message)") }
+}
+
+# --- Zegar: synchronizacja z serwerami czasu -----------------------------------
+if ($Ustawienia.SynchronizujZegar) {
+    try {
+        Set-Service -Name w32time -StartupType Automatic
+        $klucz = 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Config'
+        # Bez limitu korekty - domyślnie Windows nie poprawia zegara rozjechanego o wiele godzin
+        Set-ItemProperty -LiteralPath $klucz -Name 'MaxPosPhaseCorrection' -Value 0xFFFFFFFF -Type DWord
+        Set-ItemProperty -LiteralPath $klucz -Name 'MaxNegPhaseCorrection' -Value 0xFFFFFFFF -Type DWord
+        if ((Get-Service -Name w32time).Status -ne 'Running') { Start-Service -Name w32time }
+        $wDomenie = [bool](Get-CimInstance -ClassName Win32_ComputerSystem).PartOfDomain
+        if (-not $wDomenie -and $Ustawienia.SerweryCzasu) {
+            $serwery = ($Ustawienia.SerweryCzasu -split '[,; ]+' | Where-Object { $_ } | ForEach-Object { "$_,0x9" }) -join ' '
+            Uruchom-Program 'w32tm.exe' @('/config', "/manualpeerlist:$serwery", '/syncfromflags:manual', '/update') | Out-Null
+        } else {
+            Uruchom-Program 'w32tm.exe' @('/config', '/update') | Out-Null
+        }
+        $wynik = ''
+        for ($proba = 1; $proba -le 3; $proba++) {   # tuż po zmianie ustawień usługa potrzebuje chwili
+            Start-Sleep -Seconds 3
+            $wynik = Uruchom-Program 'w32tm.exe' @('/resync', '/force')
+            if ($LASTEXITCODE -eq 0) { break }
+        }
+        if ($LASTEXITCODE -eq 0) { Napisz "Zegar zsynchronizowany: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" }
+        else { Napisz "Zegar: synchronizacja nieudana (Windows spróbuje sam później) - $($wynik -replace '\s+', ' ')" 'Yellow' }
+    } catch { Napisz "Zegar: $($_.Exception.Message)" 'Yellow' }
+}
+
+# --- Raz na kilka dni: pliki tymczasowe Windows ---------------------------------
+# (pliki tymczasowe i pamięć podręczną przeglądarek kont czyści sprzątanie przy logowaniu)
+if ([int]$Ustawienia.CzyszczenieCoDni -gt 0) {
+    $znacznik = Join-Path $Logi 'ostatnie-czyszczenie.txt'
+    $ostatnio = [datetime]::MinValue
+    try { $ostatnio = [datetime]::ParseExact((Get-Content -LiteralPath $znacznik -TotalCount 1), 'yyyy-MM-dd', $null) } catch { }
+    if ((Get-Date).Date -ge $ostatnio.AddDays([int]$Ustawienia.CzyszczenieCoDni)) {
+        $granica = (Get-Date).AddDays(-2)   # świeżych plików nie ruszamy - mogą być w użyciu
+        $zwolniono = 0
+        foreach ($folder in "$env:WINDIR\Temp", "$env:ProgramData\Microsoft\Windows\WER\ReportArchive",
+                            "$env:ProgramData\Microsoft\Windows\WER\ReportQueue") {
+            Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -lt $granica -and $_.Name -notlike 'SalaSzkolen*' } | ForEach-Object {
+                    $rozmiar = if ($_.PSIsContainer) {
+                        (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+                    } else { $_.Length }
+                    try {
+                        if ($_.PSIsContainer) { [IO.Directory]::Delete($_.FullName, $true) } else { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop }
+                        $zwolniono += [long]$rozmiar
+                    } catch { }   # plik w użyciu - zostaje do następnego razu
+                }
+        }
+        # Pamięć podręczna Optymalizacji dostarczania (pobrane aktualizacje dzielone w sieci)
+        try { Delete-DeliveryOptimizationCache -Force -ErrorAction Stop } catch { }
+        Set-Content -LiteralPath $znacznik -Value (Get-Date -Format 'yyyy-MM-dd')
+        Napisz "Czyszczenie plików tymczasowych Windows: zwolniono $([math]::Round($zwolniono / 1MB)) MB."
+    }
 }
 
 if ($Ustawienia.BezUsypiania) {

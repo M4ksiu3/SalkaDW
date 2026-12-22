@@ -15,6 +15,7 @@
 9. Wyłącza wygaszacz i gaszenie ekranu. W Windows wyłącza też porady, reklamy, Copilota, widżety, autostart Teams i OneDrive.
 10. Ustawia domyślną drukarkę **Microsoft Print to PDF** (Linux: drukarka PDF, wydruki trafiają do `~/PDF`).
 11. Zostawia **tylko polską klawiaturę** (Polski programisty), więc Alt+Shift nie przełącza już na inny układ. Ustawia polski format daty i liczb, a przy kontroli strefę czasową Warszawa.
+12. **Co 7 dni** (`CzyszczenieCoDni`) czyści pliki tymczasowe konta i pamięć podręczną przeglądarek, żeby dysk się nie zapychał. Historia, zakładki i ustawienia przeglądarek zostają.
 
 **Wieczorem o 20:00** (`GodzinaWylaczenia`; Windows: zadanie „SalaSzkolen - wylaczanie wieczorem”, Linux: timer `sala-szkolen-wylaczanie`):
 
@@ -33,6 +34,8 @@ Komputer wyłączony o 20:00 niczego nie nadrabia. Gdyby nadrabiał, wyłączył
   - komputer nie usypia przy zasilaniu z sieci;
   - przeglądarki kasują ciasteczka przy zamknięciu i startują od nowej karty;
   - dokumenty `.odt`, `.ods`, `.odp` otwiera LibreOffice, a PDF Adobe Acrobat Reader. Gdy na komputerze nie ma Microsoft Office, LibreOffice otwiera też `.docx`, `.xlsx` i `.pptx`.
+- **Synchronizuje zegar** z serwerami Głównego Urzędu Miar (`tempus1.gum.gov.pl`, `tempus2.gum.gov.pl`) i Microsoftu. Poprawia go nawet wtedy, gdy rozjechał się o wiele godzin, np. po wyczerpaniu baterii płyty głównej. Bez dobrego zegara nie działa podpis elektroniczny (Madkom Sygnatura) ani logowanie do części systemów. W domenie zegar ustawia kontroler domeny, więc skrypt tylko wymusza synchronizację. Linux: chrony albo systemd-timesyncd (doinstalowuje się, jeśli nie ma żadnego).
+- Co 7 dni usuwa stare pliki tymczasowe Windows (`C:\Windows\Temp`, raporty błędów, pamięć Optymalizacji dostarczania). Linux: pamięć pakietów (`apt-get clean` / `dnf clean packages`) i dzienniki systemu starsze niż 4 tygodnie.
 - Porządkuje pulpit publiczny (Windows): skróty do programów zostają, inne pliki znikają.
 
 Aplikacje (Windows):
@@ -193,6 +196,8 @@ Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administrat
 **Na pulpicie ma zostać jakiś plik (np. skrót do strony EZD).** Dopisz jego nazwę w ustawieniach: Windows `ZachowajNaPulpicie = @('EZD RP.url')`, Linux `ZACHOWAJ_NA_PULPICIE="ezd-rp.desktop"`.
 
 **Uczestnicy mają zapisywać pliki między dniami szkolenia.** Ustaw `CzyscFoldery = @()` (Linux: `CZYSC_FOLDERY=""`). Pulpit dalej będzie czyszczony.
+
+**Zegar dalej się rozjeżdża.** Sprawdź w PowerShell jako administrator `w32tm /query /status` (pole „Źródło” powinno wskazywać serwer czasu). Jeśli sieć blokuje serwery GUM, wpisz w `SerweryCzasu` serwer czasu z firmowej sieci.
 
 **Zajęcia trwają po 20:00.** Ustaw późniejszą `GodzinaWylaczenia` albo anuluj wyłączenie: Win+R, `shutdown /a`.
 

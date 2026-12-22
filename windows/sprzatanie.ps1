@@ -15,6 +15,7 @@
 #  9. Wyłącza wygaszacz ekranu, porady i reklamy Windows, autostart Teams i OneDrive.
 # 10. Ustawia domyślną drukarkę "Microsoft Print to PDF".
 # 11. Przywraca polską klawiaturę i polski format daty i liczb.
+# 12. Co 7 dni czyści pliki tymczasowe konta i pamięć podręczną przeglądarek.
 #
 #  Wyłączenie: Menedżer zadań > Aplikacje autostartu > "Sprzątanie pulpitu" > Wyłącz
 # =====================================================================
@@ -319,11 +320,11 @@ if ($Ustawienia.BezZapisywaniaHasel) {
     $CoChrome  += 'Login Data', 'Login Data-journal', 'Login Data For Account', 'Login Data For Account-journal'
     $CoFirefox += 'logins.json', 'logins-backup.json'
 }
+$Sesja = (Get-Process -Id $PID).SessionId
+function Dziala([string]$proces) {
+    [bool](Get-Process -Name $proces -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $Sesja })
+}
 if ($CoChrome.Count -or $CoFirefox.Count) {
-    $Sesja = (Get-Process -Id $PID).SessionId
-    function Dziala([string]$proces) {
-        [bool](Get-Process -Name $proces -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $Sesja })
-    }
     function Usun-Dane([string]$przegladarka, [string]$folderProfilu, [string[]]$co) {
         $ile = 0
         foreach ($c in $co) {
@@ -430,6 +431,46 @@ if ($Ustawienia.UstawieniaRegionalne) {
             Zapisz "Klawiatura: tylko polska ($Uklad)."
         }
     } catch { Zapisz "Ustawienia regionalne: $($_.Exception.Message)" }
+}
+
+# --- 12. Raz na kilka dni: pliki tymczasowe i pamięć podręczna przeglądarek -----
+# Historia, zakładki i ustawienia przeglądarek zostają - znika tylko pamięć podręczna stron.
+if ([int]$Ustawienia.CzyszczenieCoDni -gt 0) {
+    $Znacznik = Join-Path $FolderDziennika 'ostatnie-czyszczenie.txt'
+    $Ostatnio = [datetime]::MinValue
+    try { $Ostatnio = [datetime]::ParseExact((Get-Content -LiteralPath $Znacznik -TotalCount 1), 'yyyy-MM-dd', $null) } catch { }
+    if ((Get-Date).Date -ge $Ostatnio.AddDays([int]$Ustawienia.CzyszczenieCoDni)) {
+        $Zwolniono = 0
+        function Wyczysc([string]$sciezka, [switch]$TylkoZawartosc) {
+            if (-not (Test-Path -LiteralPath $sciezka)) { return }
+            $elementy = if ($TylkoZawartosc) { Get-ChildItem -LiteralPath $sciezka -Force -ErrorAction SilentlyContinue }
+                        else { Get-Item -LiteralPath $sciezka -Force -ErrorAction SilentlyContinue }
+            foreach ($el in $elementy) {
+                $rozmiar = if ($el.PSIsContainer) {
+                    (Get-ChildItem -LiteralPath $el.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+                } else { $el.Length }
+                try { Usun-Element $el; $script:Zwolniono += [long]$rozmiar } catch { }   # w użyciu - następnym razem
+            }
+        }
+        Wyczysc $env:TEMP -TylkoZawartosc
+        foreach ($p in @(@("$env:LOCALAPPDATA\Google\Chrome\User Data", 'chrome'), @("$env:LOCALAPPDATA\Microsoft\Edge\User Data", 'msedge'))) {
+            $dane, $proces = $p
+            if (-not (Test-Path -LiteralPath $dane) -or (Dziala $proces)) { continue }
+            Get-ChildItem -LiteralPath $dane -Directory -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' } | ForEach-Object {
+                    foreach ($c in 'Cache', 'Code Cache', 'GPUCache', 'Service Worker\CacheStorage', 'Service Worker\ScriptCache') {
+                        Wyczysc (Join-Path $_.FullName $c)
+                    }
+                }
+        }
+        $CacheFirefox = Join-Path $env:LOCALAPPDATA 'Mozilla\Firefox\Profiles'
+        if ((Test-Path -LiteralPath $CacheFirefox) -and -not (Dziala 'firefox')) {
+            Get-ChildItem -LiteralPath $CacheFirefox -Directory -Force -ErrorAction SilentlyContinue |
+                ForEach-Object { Wyczysc (Join-Path $_.FullName 'cache2'); Wyczysc (Join-Path $_.FullName 'startupCache') }
+        }
+        Set-Content -LiteralPath $Znacznik -Value (Get-Date -Format 'yyyy-MM-dd')
+        Zapisz "Czyszczenie plików tymczasowych i pamięci przeglądarek: zwolniono $([math]::Round($Zwolniono / 1MB)) MB."
+    }
 }
 
 # --- Odświeżenie pulpitu -------------------------------------------------

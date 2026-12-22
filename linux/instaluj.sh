@@ -28,6 +28,7 @@ TIMER_WYLACZANIA=/etc/systemd/system/sala-szkolen-wylaczanie.timer
 POLITYKI_CHROMOWE=(/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/opt/edge/policies/managed)
 PLIK_POLITYK=sala-szkolen.json
 APT_BEZ_RESTARTU=/etc/apt/apt.conf.d/52sala-szkolen
+TIMESYNCD_SERWERY=/etc/systemd/timesyncd.conf.d/sala-szkolen.conf
 CELE_USYPIANIA=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
 SYGNATURA_FOLDER=/opt/madkom-sygnatura
 SYGNATURA_MENU=/usr/share/applications/madkom-sygnatura.desktop
@@ -146,7 +147,7 @@ usypianie() {   # $1 = 1 zablokuj usypianie, 0 przywróć (tylko jeśli my bloko
 if [ "$TRYB" = odinstaluj ]; then
     systemctl disable --now sala-szkolen-kontrola.timer sala-szkolen-wylaczanie.timer 2>/dev/null
     systemctl disable --now sala-szkolen-kontrola.service 2>/dev/null
-    rm -f "$AUTOSTART" "$USLUGA" "$TIMER" "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA" "$APT_BEZ_RESTARTU"
+    rm -f "$AUTOSTART" "$USLUGA" "$TIMER" "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA" "$APT_BEZ_RESTARTU" "$TIMESYNCD_SERWERY"
     systemctl daemon-reload 2>/dev/null
     polityki_przegladarek 0
     polityki_firefox 0
@@ -315,6 +316,12 @@ DO_ZROBIENIA=()
 [ "${INSTALUJ_7ZIP:-0}" = 1 ] && ! command -v 7z >/dev/null 2>&1 && ! command -v 7zz >/dev/null 2>&1 \
     && ! command -v 7za >/dev/null 2>&1 && DO_ZROBIENIA+=(7zip)
 [ "${DRUKARKA_PDF:-0}" = 1 ] && [ ! -e /usr/lib/cups/backend/cups-pdf ] && DO_ZROBIENIA+=(drukarka-pdf)
+# Synchronizacja zegara potrzebuje programu NTP (chrony albo systemd-timesyncd)
+jest_ntp() {
+    command -v chronyc >/dev/null 2>&1 || [ -x /lib/systemd/systemd-timesyncd ] \
+        || [ -x /usr/lib/systemd/systemd-timesyncd ] || command -v ntpd >/dev/null 2>&1
+}
+[ "${SYNCHRONIZUJ_ZEGAR:-0}" = 1 ] && ! jest_ntp && DO_ZROBIENIA+=(zegar)
 
 if [ ${#DO_ZROBIENIA[@]} -eq 0 ]; then
     napisz "Wszystkie aplikacje są już zainstalowane."
@@ -385,6 +392,10 @@ elif [ -n "$MP" ]; then
                 apt-get install -y -qq 7zip || apt-get install -y -qq p7zip-full || BLEDY+=("7-Zip") ;;
             dnf:7zip)
                 dnf install -y -q 7zip || dnf install -y -q p7zip p7zip-plugins || BLEDY+=("7-Zip") ;;
+            apt:zegar)
+                apt-get install -y -qq systemd-timesyncd || BLEDY+=("Synchronizacja zegara (systemd-timesyncd)") ;;
+            dnf:zegar)
+                dnf install -y -q chrony || BLEDY+=("Synchronizacja zegara (chrony)") ;;
             apt:drukarka-pdf)
                 apt-get install -y -qq printer-driver-cups-pdf || BLEDY+=("Drukarka PDF (printer-driver-cups-pdf)") ;;
             dnf:drukarka-pdf)
@@ -421,6 +432,40 @@ if [ "${USTAWIENIA_REGIONALNE:-0}" = 1 ]; then
     if command -v localectl >/dev/null 2>&1 \
        && ! localectl status 2>/dev/null | grep -q "X11 Layout: ${UKLAD_KLAWIATURY:-pl}$"; then
         localectl set-x11-keymap "${UKLAD_KLAWIATURY:-pl}" 2>/dev/null && napisz "Układ klawiatury systemu: ${UKLAD_KLAWIATURY:-pl}"
+    fi
+fi
+
+# Zegar: włączona synchronizacja i natychmiastowa korekta
+if [ "${SYNCHRONIZUJ_ZEGAR:-0}" = 1 ] && command -v timedatectl >/dev/null 2>&1; then
+    timedatectl set-ntp true >/dev/null 2>&1
+    if command -v chronyc >/dev/null 2>&1; then
+        systemctl enable --now chronyd >/dev/null 2>&1 || systemctl enable --now chrony >/dev/null 2>&1
+        chronyc -a 'burst 4/4' >/dev/null 2>&1; sleep 5
+        chronyc -a makestep >/dev/null 2>&1 && napisz "Zegar zsynchronizowany (chrony): $(date '+%F %T')"
+    elif [ -x /lib/systemd/systemd-timesyncd ] || [ -x /usr/lib/systemd/systemd-timesyncd ]; then
+        if [ -n "${SERWERY_CZASU:-}" ]; then
+            mkdir -p "$(dirname "$TIMESYNCD_SERWERY")"
+            printf '[Time]\nNTP=%s\n' "$SERWERY_CZASU" > "$TIMESYNCD_SERWERY"
+        else
+            rm -f "$TIMESYNCD_SERWERY"
+        fi
+        systemctl restart systemd-timesyncd >/dev/null 2>&1 && napisz "Zegar: synchronizacja włączona (systemd-timesyncd)."
+    fi
+else
+    rm -f "$TIMESYNCD_SERWERY"
+fi
+
+# Raz na kilka dni: pamięć pakietów i stare dzienniki systemu
+if [ "${CZYSZCZENIE_CO_DNI:-0}" -gt 0 ] 2>/dev/null; then
+    ZNACZNIK_CZYSZCZENIA="$DOCELOWY/.ostatnie-czyszczenie"
+    OSTATNIO="$(cat "$ZNACZNIK_CZYSZCZENIA" 2>/dev/null || echo 0)"
+    if [ $(( $(date +%s) - ${OSTATNIO:-0} )) -ge $(( CZYSZCZENIE_CO_DNI * 86400 )) ] 2>/dev/null; then
+        WOLNE_PRZED="$(df -k --output=avail / 2>/dev/null | tail -n 1)"
+        if [ "$MP" = apt ]; then apt-get clean >/dev/null 2>&1; elif [ "$MP" = dnf ]; then dnf clean packages >/dev/null 2>&1; fi
+        command -v journalctl >/dev/null 2>&1 && journalctl --vacuum-time=4weeks >/dev/null 2>&1
+        WOLNE_PO="$(df -k --output=avail / 2>/dev/null | tail -n 1)"
+        date +%s > "$ZNACZNIK_CZYSZCZENIA"
+        napisz "Czyszczenie pamięci pakietów i dzienników: zwolniono $(( (${WOLNE_PO:-0} - ${WOLNE_PRZED:-0}) / 1024 )) MB."
     fi
 fi
 
