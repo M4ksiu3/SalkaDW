@@ -33,9 +33,40 @@ $Ustawienia = @{
     # Opróżniać Kosz przy każdym logowaniu?
     OproznijKosz        = $true
 
+    # Foldery użytkownika czyszczone przy każdym logowaniu (wszystko w środku jest usuwane).
+    # Możliwe: 'Pobrane', 'Dokumenty', 'Obrazy', 'Muzyka', 'Wideo'.  @() = nie czyścić.
+    # Folderów w OneDrive i na dyskach sieciowych skrypt nie rusza.
+    CzyscFoldery        = @('Pobrane', 'Dokumenty', 'Obrazy')
+
+    # Przeglądarki (Chrome, Edge, Firefox): ciasteczka i dane stron kasowane po zamknięciu
+    # przeglądarki i przy logowaniu - kolejna osoba nie wejdzie na konto poprzedniej.
+    # Historia, zakładki i zapisane hasła ZOSTAJĄ.
+    CzyscCiasteczka     = $true
+
     # Konta, których pulpitu skrypt NIGDY nie rusza (np. konto prowadzącego).
     # Wpisz nazwy kont dokładnie tak, jak w C:\Users\<nazwa>
     KontaPominiete      = @('Administrator')
+
+    # --- Spokój podczas szkolenia -----------------------------------
+    # Windows Update nie restartuje komputera w tych godzinach (zakres najwyżej 18 godzin).
+    BezRestartow        = $true
+    GodzinyPracyOd      = 7
+    GodzinyPracyDo      = 19
+
+    # Ekran nie gaśnie, komputer nie usypia (zasilanie z sieci), wygaszacz wyłączony.
+    BezUsypiania        = $true
+
+    # Bez wyskakujących okien: porady i reklamy Windows, widżety, Copilot, czat Teams,
+    # autostart Teams, ekrany powitalne przeglądarek, pytania "ustaw jako domyślną".
+    BezRozpraszaczy     = $true
+    WylaczOneDrive      = $true    # OneDrive nie uruchamia się (pliki nie wysyłają się do chmury)
+
+    # Domyślne programy: dokumenty OpenDocument (.odt, .ods, .odp) -> LibreOffice,
+    # PDF -> Adobe Acrobat Reader. Gdy nie ma Microsoft Office, także .docx/.xlsx/.pptx -> LibreOffice.
+    DomyslneProgramy    = $true
+
+    # Domyślna drukarka "Microsoft Print to PDF" - nic nie wydrukuje się przez pomyłkę na papierze.
+    DrukarkaPdf         = $true
 
     # --- Aplikacje do zainstalowania -------------------------------
     InstalujFirefox     = $true
@@ -47,10 +78,17 @@ $Ustawienia = @{
     InstalujLibreOffice = $true    # LibreOffice (najnowsza wersja stabilna, ok. 350 MB)
     InstalujOpenOffice  = $true    # Apache OpenOffice (najnowsza wersja, polska, ok. 140 MB)
     InstalujSygnatura   = $true    # Madkom Sygnatura (SIDAS Podpis Elektroniczny) - z paczki, folder aplikacje\
+    InstalujAcrobat     = $true    # Adobe Acrobat Reader (darmowy, 64-bit, ok. 800 MB)
+    Instaluj7Zip        = $true    # 7-Zip (darmowy, także do użytku firmowego)
 
-    # Sprawdzanie przy starcie komputera, czy aplikacje są zainstalowane
-    # (doinstalowuje brakujące, czyści pulpit publiczny).
+    # Sprawdzanie przy starcie komputera i codziennie o GodzinaKontroli, czy aplikacje
+    # są zainstalowane (doinstalowuje brakujące, czyści pulpit publiczny).
     KontrolaPrzyStarcie = $true
+    GodzinaKontroli     = '07:00'
+
+    # Automatyczna aktualizacja: przy kontroli komputer sprawdza, czy na GitHubie
+    # ($Adresy.Aktualizacje) jest nowa paczka, i sam ją instaluje.
+    AutoAktualizacja    = $true
 
     # Czyścić pulpit publiczny (C:\Users\Public\Desktop) przy starcie komputera?
     # Skróty do programów zostają (Chrome, OpenOffice, LibreOffice...), znikają
@@ -69,4 +107,15 @@ $Adresy = @{
     # Najnowsza wersja jest wyszukiwana w tych katalogach przy każdej instalacji
     LibreOffice = 'https://download.documentfoundation.org/libreoffice/stable/'
     OpenOffice  = 'https://archive.apache.org/dist/openoffice/'
+    AcrobatWersja = 'https://rdc.adobe.io/reader/products?lang=mui&site=enterprise&os=Windows%2011&api_key=dc-get-adobereader-cdn'
+    Acrobat       = 'https://ardownload2.adobe.com/pub/adobe/acrobat/win/AcrobatDC/'
+    SiedemZip     = 'https://api.github.com/repos/ip7z/7zip/releases/latest'
+    SiedemZipStrona = 'https://www.7-zip.org/download.html'
+    # Skąd automatyczna aktualizacja pobiera paczkę (folder z SalaSzkolen.zip i wersja.txt)
+    Aktualizacje  = 'https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dist'
 }
+
+# Własne zmiany ustawień, których nie nadpisze aktualizacja: plik ustawienia-lokalne.ps1
+# obok tego pliku, np. z linijką   $Ustawienia.Tapeta = $false
+$UstawieniaLokalne = Join-Path $PSScriptRoot 'ustawienia-lokalne.ps1'
+if (Test-Path -LiteralPath $UstawieniaLokalne) { . $UstawieniaLokalne }

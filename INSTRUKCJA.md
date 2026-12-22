@@ -10,10 +10,20 @@
 4. Odtwarza skróty: **Eksplorator plików, Firefox, Google Chrome, Microsoft Edge** (Linux także LibreOffice i OpenOffice), jeśli nie ma ich już na pulpicie publicznym.
 5. Włącza ikony **Kosz** i **Ten komputer** i opróżnia Kosz.
 6. Ustawia **tapetę MADKOM** (`wzorzec/tapeta-madkom.jpg`).
+7. Czyści foldery **Pobrane, Dokumenty i Obrazy**. Folderów w OneDrive i na dyskach sieciowych nie rusza.
+8. Kasuje **ciasteczka i dane stron** w Chrome, Edge i Firefox, więc kolejna osoba nie trafi na zalogowane konto poprzedniej. **Historia, zakładki i zapisane hasła zostają**, więc do systemu da się wejść z historii.
+9. Wyłącza wygaszacz i gaszenie ekranu. W Windows wyłącza też porady, reklamy, Copilota, widżety, autostart Teams i OneDrive.
+10. Ustawia domyślną drukarkę **Microsoft Print to PDF** (Linux: drukarka PDF, wydruki trafiają do `~/PDF`).
 
-**Przy starcie komputera** (Windows: zadanie systemowe, Linux: usługa systemd):
+**Przy starcie komputera i codziennie o 7:00** (Windows: zadanie systemowe, Linux: usługa i timer systemd):
 
+- **Automatyczna aktualizacja.** Sprawdza, czy na GitHubie jest nowa paczka (`dist/wersja.txt`). Jeśli jest, pobiera ją i instaluje sama. Nie trzeba chodzić z pendrive'em do każdego komputera.
 - Sprawdza, czy aplikacje są zainstalowane, i doinstalowuje brakujące.
+- Przywraca ustawienia systemu, gdyby ktoś je zmienił:
+  - Windows Update nie restartuje komputera między 7:00 a 19:00;
+  - komputer nie usypia przy zasilaniu z sieci;
+  - przeglądarki kasują ciasteczka przy zamknięciu i startują od nowej karty;
+  - dokumenty `.odt`, `.ods`, `.odp` otwiera LibreOffice, a PDF Adobe Acrobat Reader. Gdy na komputerze nie ma Microsoft Office, LibreOffice otwiera też `.docx`, `.xlsx` i `.pptx`.
 - Porządkuje pulpit publiczny (Windows): skróty do programów zostają, inne pliki znikają.
 
 Aplikacje (Windows):
@@ -26,9 +36,13 @@ Aplikacje (Windows):
 | Firefox, Chrome, Edge | oficjalne instalatory MSI | Edge zwykle już jest w Windows |
 | LibreOffice | download.documentfoundation.org, najnowsza wersja stabilna (MSI, ok. 375 MB) | skrót na pulpicie; nie przejmuje plików Microsoft Office |
 | Apache OpenOffice | archive.apache.org, najnowsza wersja, polska (ok. 140 MB) | skrót na pulpicie; doinstalowuje Visual C++ 2008 |
+| Adobe Acrobat Reader (64-bit) | ardownload2.adobe.com, najnowsza wersja (ok. 800 MB) | darmowy, bez licencji; bez reklam wersji płatnej i ekranu powitalnego |
+| 7-Zip | github.com/ip7z/7zip, najnowsza wersja (MSI) | darmowy, licencja GNU LGPL, wolno używać w firmie |
 | Madkom Sygnatura 1.2.2 (Komponent SIDAS Podpis Elektroniczny) | z paczki: `aplikacje/MadkomSygnaturaSetup-v1.2.2-x64.msi` | bez internetu; instaluje się dla wszystkich kont, z autostartem; doinstalowuje się też nowsza wersja z paczki |
 
-Na Linuksie Madkom Sygnatura (plik `aplikacje/MadkomSygnatura-v1.2.2`) trafia do `/opt/madkom-sygnatura`, dostaje skrót w menu i uruchamia się przy logowaniu (ikona w zasobniku systemowym). Tylko 64-bit (x86_64).
+Na Linuksie Madkom Sygnatura (plik `aplikacje/MadkomSygnatura-v1.2.2`) trafia do `/opt/madkom-sygnatura`, dostaje skrót w menu i uruchamia się przy logowaniu (ikona w zasobniku systemowym). Tylko 64-bit (x86_64). 7-Zip i drukarka PDF (CUPS-PDF) instalują się z repozytorium systemu. Adobe Acrobat Reader nie ma wersji dla Linuksa.
+
+**Licencje.** Acrobat Reader jest darmowy, także w firmie. Adobe prosi firmy, które rozprowadzają Readera na wielu komputerach, o zaakceptowanie bezpłatnej umowy dystrybucyjnej na stronie Adobe. Skrypt pobiera instalator prosto od Adobe na każdym komputerze. 7-Zip jest na licencji GNU LGPL i można go używać komercyjnie bez opłat.
 
 npm ani Node.js nie są potrzebne do żadnej z tych aplikacji.
 
@@ -39,6 +53,7 @@ Instalator NASK Desk 2.0 odinstalowuje najpierw stare wersje (NASK Desk 1.x i Fi
 ```
 SalaSzkolen/
 ├── instaluj.cmd            ← instalacja z pendrive / udziału (dwuklik)
+├── wersja.txt              ← wersja paczki (tworzy zbuduj-paczke.sh)
 ├── start.ps1, start.sh     ← pobieracze do instalacji jednym poleceniem
 ├── zbuduj-paczke.sh        ← składa paczkę do udostępnienia
 ├── wzorzec/Pliki testowe/  ← TE pliki trafią na pulpit (podmień tu, jeśli trzeba)
@@ -63,7 +78,21 @@ KontaPominiete = @('Administrator', 'Prowadzacy')
 
 Na Linuksie zrób to samo w `linux/ustawienia.conf`: `KONTA_POMINIETE="root prowadzacy"`.
 
-Tam też ustawisz, czy pliki testowe mają być w folderze, czy luzem (`FolderPlikowTestowych = ''`), i czy opróżniać Kosz.
+Tam też ustawisz, czy pliki testowe mają być w folderze, czy luzem (`FolderPlikowTestowych = ''`), czy opróżniać Kosz i które foldery czyścić (`CzyscFoldery`). Każdą nową funkcję wyłączysz przełącznikiem, np. `CzyscCiasteczka`, `BezRozpraszaczy`, `WylaczOneDrive`, `DrukarkaPdf`, `AutoAktualizacja`.
+
+### Własne ustawienia, których nie nadpisze aktualizacja
+
+Automatyczna aktualizacja podmienia `ustawienia.ps1` na wersję z GitHuba. Zmiany dla jednego komputera zapisz w osobnym pliku `C:\Program Files\SalaSzkolen\ustawienia-lokalne.ps1`. Linux: `/opt/sala-szkolen/ustawienia-lokalne.conf`. Przykład:
+
+```powershell
+$Ustawienia.KontaPominiete = @('Administrator', 'Prowadzacy')
+$Ustawienia.CzyscFoldery   = @('Pobrane')
+```
+
+```bash
+KONTA_POMINIETE="root prowadzacy"
+CZYSC_FOLDERY="Pobrane"
+```
 
 ## Krok 1: udostępnij paczkę (raz)
 
@@ -86,7 +115,7 @@ bash zbuduj-paczke.sh https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dis
 git add -A && git commit -m "Aktualizacja paczki" && git push
 ```
 
-GitHub może przez kilka minut serwować starą wersję z pamięci podręcznej.
+Komputery w sali pobiorą nową paczkę same: przy najbliższym starcie albo o 7:00 (automatyczna aktualizacja). `zbuduj-paczke.sh` zapisuje w `dist/wersja.txt` skrót zawartości paczki. Komputer aktualizuje się tylko wtedy, gdy paczka naprawdę się zmieniła, a nie po każdej zmianie README.
 
 ### Sposób A: jedno polecenie przez sieć (zalecany)
 
@@ -114,7 +143,7 @@ Otwórz **PowerShell** (zwykły, nie musi być jako administrator) i wklej:
 irm http://192.168.1.10:8000/start.ps1 | iex
 ```
 
-Potwierdź okno „Czy zezwolić…” (UAC). Instalacja trwa kilka minut, bo pobiera około 600 MB. Na końcu zobaczysz **ZAKOŃCZONO BEZ BŁĘDÓW** albo listę błędów.
+Potwierdź okno „Czy zezwolić…” (UAC). Pierwsza instalacja trwa kilkanaście minut, bo pobiera około 1,5 GB (sam Acrobat Reader ma 800 MB). Na końcu zobaczysz **ZAKOŃCZONO BEZ BŁĘDÓW** albo listę błędów.
 
 Albo w **wierszu polecenia (cmd) uruchomionym jako administrator**. Wszystko dzieje się w jednym oknie:
 
@@ -134,20 +163,30 @@ Z pendrive'a: `sudo bash SalaSzkolen/linux/instaluj.sh`.
 
 ### Sprawdzenie
 
-Wyloguj się i zaloguj na konto szkoleniowe. Na pulpicie powinny być: tapeta MADKOM, Kosz, Ten komputer, Eksplorator plików, przeglądarki, skróty do programów (OpenOffice, LibreOffice...) i folder Pliki testowe. Plik albo folder utworzony na pulpicie zniknie przy następnym logowaniu.
+Wyloguj się i zaloguj na konto szkoleniowe. Na pulpicie powinny być: tapeta MADKOM, Kosz, Ten komputer, Eksplorator plików, przeglądarki, skróty do programów (OpenOffice, LibreOffice, Acrobat Reader...) i folder Pliki testowe. Plik albo folder utworzony na pulpicie, w Pobranych albo w Dokumentach zniknie przy następnym logowaniu. Po zalogowaniu się na stronę i ponownym zalogowaniu do Windows strona poprosi o zalogowanie, ale zostanie w historii przeglądarki.
+
+Ustawienia przeglądarek widać pod adresem `chrome://policy` (Edge: `edge://policy`, Firefox: `about:policies`).
 
 ## Wyłączanie i włączanie
 
 | | Windows | Linux |
 |---|---|---|
 | Sprzątanie pulpitu | **Menedżer zadań → Aplikacje autostartu → „Sprzątanie pulpitu” → Wyłącz** (wpis może się nazywać „Windows PowerShell”) | Ustawienia → Sesja i uruchamianie (XFCE) / Aplikacje startowe → odznacz „Sprzątanie pulpitu” |
-| Kontrola aplikacji przy starcie | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Wyłącz | `sudo systemctl disable sala-szkolen-kontrola` |
+| Kontrola aplikacji i aktualizacja (przy starcie i o 7:00) | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Wyłącz | `sudo systemctl disable sala-szkolen-kontrola sala-szkolen-kontrola.timer` |
+| Sama automatyczna aktualizacja | `AutoAktualizacja = $false` | `AUTO_AKTUALIZACJA=0` |
+| Aktualizacja od razu, bez czekania | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Uruchom | `sudo systemctl start sala-szkolen-kontrola` |
 
 Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administratora.
 
 ## Typowe sytuacje
 
 **Na pulpicie ma zostać jakiś plik (np. skrót do strony EZD).** Dopisz jego nazwę w ustawieniach: Windows `ZachowajNaPulpicie = @('EZD RP.url')`, Linux `ZACHOWAJ_NA_PULPICIE="ezd-rp.desktop"`.
+
+**Uczestnicy mają zapisywać pliki między dniami szkolenia.** Ustaw `CzyscFoldery = @()` (Linux: `CZYSC_FOLDERY=""`). Pulpit dalej będzie czyszczony.
+
+**Przeglądarka ma pamiętać zalogowanie.** Ustaw `CzyscCiasteczka = $false` (Linux: `CZYSC_CIASTECZKA=0`). Przy następnej kontroli zasady przeglądarek zostaną usunięte.
+
+**Komputer ma jednak usypiać.** Ustaw `BezUsypiania = $false`. W Windows przywróć czasy w Ustawieniach → Zasilanie, bo skrypt nie pamięta poprzednich. Linux przywróci usypianie sam.
 
 **Nie chcę tapety MADKOM.** Ustaw `Tapeta = $false` (Linux: `TAPETA=0`). Inną tapetę podmienisz w `wzorzec/tapeta-madkom.jpg` (ta sama nazwa).
 
@@ -169,6 +208,8 @@ QuickScan powinien być w tej samej wersji co EZD RP. Skrypt zawsze pobiera aktu
 & "C:\Program Files\SalaSzkolen\instaluj.ps1" -Odinstaluj
 ```
 
+Odinstalowanie usuwa też zasady przeglądarek, Windows Update, OneDrive i domyślnych programów. W Linuksie przywraca oryginalne `policies.json` Firefoksa i usypianie. Czasów zasilania Windows nie przywraca.
+
 Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostają zainstalowane (Madkom Sygnatura też: Windows - Ustawienia > Aplikacje; Linux - `sudo rm -rf /opt/madkom-sygnatura /usr/share/applications/madkom-sygnatura.desktop /etc/xdg/autostart/madkom-sygnatura.desktop`).
 
 ## Logi
@@ -176,7 +217,7 @@ Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostaj�
 | Co | Windows | Linux |
 |---|---|---|
 | Sprzątanie | `%LOCALAPPDATA%\SalaSzkolen\sprzatanie.log` (osobno dla każdego konta) | `~/.cache/sala-szkolen/sprzatanie.log` |
-| Instalacja / kontrola | `C:\Program Files\SalaSzkolen\logi\` | `journalctl -u sala-szkolen-kontrola` |
+| Instalacja / kontrola / aktualizacja | `C:\Program Files\SalaSzkolen\logi\` (`aktualizacja-*.log`) | `journalctl -u sala-szkolen-kontrola` |
 
 ## Ograniczenia
 
@@ -186,3 +227,5 @@ Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostaj�
 - Windows nie pozwala ustalić z góry położenia ikon na pulpicie. Zostaje tylko 7 ikon, więc i tak będą ułożone porządnie.
 - Plik otwarty w chwili logowania (rzadkie) nie zostanie usunięty. Zniknie przy następnym logowaniu, a w logu będzie wpis.
 - Linux: obsługiwane Debian, Ubuntu, Mint, Kali (apt) i Fedora (dnf). Chrome i Edge tylko na 64-bit x86.
+- Domyślne programy w Windows ustawia zasada „plik skojarzeń”. Microsoft opisuje ją jako przeznaczoną dla komputerów w domenie. Na komputerach spoza domeny zwykle też działa, a nowe konta dostają skojarzenia zawsze (`dism /Import-DefaultAppAssociations`). Jeśli PDF dalej otwiera Edge, wybierz Acrobat ręcznie: prawy przycisk na pliku → Otwórz za pomocą → Zawsze.
+- LibreOffice przejmuje pliki `.docx`/`.xlsx` tylko przy pierwszej instalacji na komputerze bez Microsoft Office. Na komputerach, gdzie LibreOffice już był, zostaje po staremu.

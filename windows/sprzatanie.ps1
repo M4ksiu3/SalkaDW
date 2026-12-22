@@ -10,6 +10,10 @@
 #  4. Włącza ikony Kosz i Ten komputer.
 #  5. Opróżnia Kosz (jeśli tak ustawiono).
 #  6. Ustawia tapetę MADKOM (jeśli tak ustawiono).
+#  7. Czyści foldery Pobrane, Dokumenty, Obrazy (lista w ustawieniach).
+#  8. Kasuje ciasteczka i dane stron w Chrome, Edge i Firefox (historia zostaje).
+#  9. Wyłącza wygaszacz ekranu, porady i reklamy Windows, autostart Teams i OneDrive.
+# 10. Ustawia domyślną drukarkę "Microsoft Print to PDF".
 #
 #  Wyłączenie: Menedżer zadań > Aplikacje autostartu > "Sprzątanie pulpitu" > Wyłącz
 # =====================================================================
@@ -46,6 +50,28 @@ if (-not $Pulpit -or -not (Test-Path $Pulpit)) {
     exit 1
 }
 Zapisz "=== Start sprzątania: użytkownik $env:USERNAME, pulpit $Pulpit"
+
+function Utworz-Klucz([string]$klucz) {
+    # New-Item -Force na istniejącym kluczu kasuje jego wartości - dlatego najpierw Test-Path
+    if (-not (Test-Path -LiteralPath $klucz)) { New-Item -Path $klucz -Force | Out-Null }
+}
+function Usun-Element($el) {
+    if ($el.PSIsContainer) {
+        # .NET usuwa dowiązania (junction) bez wchodzenia do folderów, na które wskazują
+        try { [IO.Directory]::Delete($el.FullName, $true) }
+        catch { Remove-Item -LiteralPath $el.FullName -Recurse -Force -ErrorAction Stop }
+    } else {
+        Remove-Item -LiteralPath $el.FullName -Force -ErrorAction Stop
+    }
+}
+try {
+    Add-Type -Namespace SalaSzkolen -Name Systemowe -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+[System.Runtime.InteropServices.DllImport("shell32.dll")]
+public static extern void SHChangeNotify(int eventId, int flags, System.IntPtr item1, System.IntPtr item2);
+'@
+} catch { Zapisz "Add-Type: $($_.Exception.Message)" }
 
 # --- Skróty, które mają być na pulpicie --------------------------------
 function Znajdz-Plik([string[]]$sciezki) {
@@ -125,7 +151,7 @@ foreach ($el in Get-ChildItem -LiteralPath $Pulpit -Force -ErrorAction SilentlyC
     if ($Dozwolone.Contains($el.Name)) { continue }
     if ($Ustawienia.ZachowajSkrotyProgramow -ne $false -and (Skrot-Programu $el)) { continue }
     try {
-        Remove-Item -LiteralPath $el.FullName -Recurse -Force -ErrorAction Stop
+        Usun-Element $el
         Zapisz "Usunięto: $($el.Name)"
     } catch {
         Zapisz "NIE udało się usunąć: $($el.Name) - $($_.Exception.Message)"
@@ -205,7 +231,7 @@ foreach ($nazwa in $Skroty.Keys) {
 
 # --- 4. Ikony systemowe: Kosz, Ten komputer -----------------------------
 $Klucz = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
-New-Item -Path $Klucz -Force | Out-Null
+Utworz-Klucz $Klucz
 $Ikony = @{
     '{645FF040-5081-101B-9F08-00AA002F954E}' = -not $Ustawienia.IkonaKosz          # Kosz
     '{20D04FE0-3AEA-1069-A2D8-08002B30309D}' = -not $Ustawienia.IkonaTenKomputer   # Ten komputer
@@ -232,25 +258,154 @@ if ($Ustawienia.Tapeta -ne $false -and (Test-Path -LiteralPath $Tapeta)) {
         $klucz = 'HKCU:\Control Panel\Desktop'
         Set-ItemProperty -Path $klucz -Name 'WallpaperStyle' -Value '10'   # wypełnienie
         Set-ItemProperty -Path $klucz -Name 'TileWallpaper'  -Value '0'
-        Add-Type -Namespace SalaSzkolen -Name Tapeta -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
-'@
         # 0x14 = SPI_SETDESKWALLPAPER, 3 = zapisz w profilu i powiadom
-        [void][SalaSzkolen.Tapeta]::SystemParametersInfo(0x14, 0, $Tapeta, 3)
+        [void][SalaSzkolen.Systemowe]::SystemParametersInfo(0x14, 0, $Tapeta, 3)
         Zapisz 'Ustawiono tapetę MADKOM.'
     } catch {
         Zapisz "NIE udało się ustawić tapety - $($_.Exception.Message)"
     }
 }
 
+# --- 7. Foldery użytkownika (Pobrane, Dokumenty, Obrazy...) ---------------
+$ZnaneFoldery = @{
+    'Pobrane'   = {
+        $p = $null
+        try { $p = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path } catch { }
+        if (-not $p) { $p = Join-Path $env:USERPROFILE 'Downloads' }
+        $p
+    }
+    'Dokumenty' = { [Environment]::GetFolderPath('MyDocuments') }
+    'Obrazy'    = { [Environment]::GetFolderPath('MyPictures') }
+    'Muzyka'    = { [Environment]::GetFolderPath('MyMusic') }
+    'Wideo'     = { [Environment]::GetFolderPath('MyVideos') }
+}
+$Profil = $env:USERPROFILE.TrimEnd('\') + '\'
+foreach ($nazwa in @($Ustawienia.CzyscFoldery)) {
+    if (-not $nazwa) { continue }
+    if (-not $ZnaneFoldery.ContainsKey($nazwa)) { Zapisz "CzyscFoldery: nieznana nazwa '$nazwa' - pomijam."; continue }
+    $sciezka = try { & $ZnaneFoldery[$nazwa] } catch { $null }
+    if (-not $sciezka -or -not (Test-Path -LiteralPath $sciezka)) { continue }
+    # Bezpiecznik: tylko foldery w profilu użytkownika, nie w OneDrive (skasowałoby pliki w chmurze),
+    # nie na dysku sieciowym i nie sam pulpit
+    if (-not $sciezka.StartsWith($Profil, [StringComparison]::OrdinalIgnoreCase) -or $sciezka -match '\\OneDrive' -or
+        $sciezka.TrimEnd('\') -ieq $Pulpit.TrimEnd('\')) {
+        Zapisz "Pomijam folder $nazwa ($sciezka) - poza profilem, w OneDrive albo to pulpit."
+        continue
+    }
+    foreach ($el in Get-ChildItem -LiteralPath $sciezka -Force -ErrorAction SilentlyContinue) {
+        if ($el.Name -ieq 'desktop.ini') { continue }
+        # ukryte dowiązania systemowe (np. "Moja muzyka" w Dokumentach) zostają
+        if ($el.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        try {
+            Usun-Element $el
+            Zapisz "Usunięto ($nazwa): $($el.Name)"
+        } catch {
+            Zapisz "NIE udało się usunąć ($nazwa): $($el.Name) - $($_.Exception.Message)"
+        }
+    }
+}
+
+# --- 8. Ciasteczka przeglądarek ----------------------------------------------
+# Kasujemy ciasteczka i dane stron (zalogowania). Historia, zakładki i hasła zostają.
+# Działającej przeglądarki nie ruszamy - jej ciasteczka skasuje zasada przy zamknięciu.
+if ($Ustawienia.CzyscCiasteczka) {
+    $Sesja = (Get-Process -Id $PID).SessionId
+    function Dziala([string]$proces) {
+        [bool](Get-Process -Name $proces -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $Sesja })
+    }
+    function Usun-Dane([string]$przegladarka, [string]$folderProfilu, [string[]]$co) {
+        $ile = 0
+        foreach ($c in $co) {
+            $p = Join-Path $folderProfilu $c
+            if (Test-Path -LiteralPath $p) {
+                try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop; $ile++ }
+                catch { Zapisz "$($przegladarka): NIE udało się usunąć $p - $($_.Exception.Message)" }
+            }
+        }
+        return $ile
+    }
+    $Chromowe = [ordered]@{
+        'Chrome' = @("$env:LOCALAPPDATA\Google\Chrome\User Data", 'chrome')
+        'Edge'   = @("$env:LOCALAPPDATA\Microsoft\Edge\User Data", 'msedge')
+    }
+    foreach ($przegladarka in $Chromowe.Keys) {
+        $dane, $proces = $Chromowe[$przegladarka]
+        if (-not (Test-Path -LiteralPath $dane)) { continue }
+        if (Dziala $proces) { Zapisz "$($przegladarka) działa - ciasteczek nie ruszam."; continue }
+        $ile = 0
+        Get-ChildItem -LiteralPath $dane -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' } | ForEach-Object {
+                $ile += Usun-Dane $przegladarka $_.FullName @('Network\Cookies', 'Network\Cookies-journal', 'Cookies', 'Cookies-journal',
+                                                             'Local Storage', 'Session Storage', 'IndexedDB')
+            }
+        if ($ile) { Zapisz "$($przegladarka): usunięto ciasteczka i dane stron." }
+    }
+    $ProfileFirefox = Join-Path $env:APPDATA 'Mozilla\Firefox\Profiles'
+    if (Test-Path -LiteralPath $ProfileFirefox) {
+        if (Dziala 'firefox') { Zapisz 'Firefox działa - ciasteczek nie ruszam.' }
+        else {
+            $ile = 0
+            Get-ChildItem -LiteralPath $ProfileFirefox -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                $ile += Usun-Dane 'Firefox' $_.FullName @('cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm',
+                                                         'webappsstore.sqlite', 'webappsstore.sqlite-wal', 'webappsstore.sqlite-shm',
+                                                         'sessionstore.jsonlz4', 'sessionstore-backups', 'storage\default')
+            }
+            if ($ile) { Zapisz 'Firefox: usunięto ciasteczka i dane stron.' }
+        }
+    }
+}
+
+# --- 9. Wygaszacz, porady i reklamy Windows, autostart Teams i OneDrive ------
+if ($Ustawienia.BezUsypiania) {
+    Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'ScreenSaveActive' -Value '0' -ErrorAction SilentlyContinue
+    try { [void][SalaSzkolen.Systemowe]::SystemParametersInfo(0x11, 0, $null, 3) } catch { }   # SPI_SETSCREENSAVEACTIVE = wyłączony
+}
+$Autostart = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if ($Ustawienia.BezRozpraszaczy) {
+    try {
+        $Cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+        Utworz-Klucz $Cdm
+        foreach ($n in 'SubscribedContent-338389Enabled',   # porady i sugestie
+                       'SubscribedContent-310093Enabled',   # "co nowego" po aktualizacji
+                       'SubscribedContent-338388Enabled',   # sugestie w menu Start
+                       'SubscribedContent-338393Enabled', 'SubscribedContent-353694Enabled',
+                       'SubscribedContent-353696Enabled',   # sugestie w Ustawieniach
+                       'SystemPaneSuggestionsEnabled', 'SoftLandingEnabled', 'SilentInstalledAppsEnabled') {
+            Set-ItemProperty -LiteralPath $Cdm -Name $n -Value 0 -Type DWord
+        }
+        $Upe = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
+        Utworz-Klucz $Upe
+        Set-ItemProperty -LiteralPath $Upe -Name 'ScoobeSystemSettingEnabled' -Value 0 -Type DWord   # "Dokończ konfigurowanie urządzenia"
+        Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'ShowCopilotButton' -Value 0 -Type DWord
+        # Teams: stary (wpis w Autostarcie) i nowy (zadanie startowe aplikacji ze Sklepu)
+        foreach ($n in 'com.squirrel.Teams.Teams', 'Teams') { Remove-ItemProperty -LiteralPath $Autostart -Name $n -ErrorAction SilentlyContinue }
+        $Aplikacje = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData'
+        Get-ChildItem -LiteralPath $Aplikacje -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like '*Teams*' } |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.PSPath -ErrorAction SilentlyContinue } |
+            Where-Object { $_.PSChildName -like '*Startup*' } |
+            ForEach-Object { Set-ItemProperty -LiteralPath $_.PSPath -Name 'State' -Value 1 -Type DWord }   # 1 = wyłączone
+    } catch { Zapisz "Wyłączanie porad i autostartu: $($_.Exception.Message)" }
+}
+if ($Ustawienia.WylaczOneDrive) {
+    Remove-ItemProperty -LiteralPath $Autostart -Name 'OneDrive' -ErrorAction SilentlyContinue
+}
+
+# --- 10. Domyślna drukarka: Microsoft Print to PDF ---------------------------
+if ($Ustawienia.DrukarkaPdf) {
+    try {
+        # Windows nie zmienia już sam domyślnej drukarki ("ostatnio używana")
+        Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Windows' -Name 'LegacyDefaultPrinterMode' -Value 1 -Type DWord
+        $Drukarka = Get-CimInstance -ClassName Win32_Printer -ErrorAction Stop |
+            Where-Object { $_.Name -eq 'Microsoft Print to PDF' -or $_.DriverName -like 'Microsoft Print To PDF*' } | Select-Object -First 1
+        if (-not $Drukarka) { Zapisz 'Brak drukarki Microsoft Print to PDF.' }
+        elseif (-not $Drukarka.Default) {
+            Invoke-CimMethod -InputObject $Drukarka -MethodName SetDefaultPrinter -ErrorAction Stop | Out-Null
+            Zapisz "Domyślna drukarka: $($Drukarka.Name)"
+        }
+    } catch { Zapisz "Drukarka PDF: $($_.Exception.Message)" }
+}
+
 # --- Odświeżenie pulpitu -------------------------------------------------
-try {
-    Add-Type -Namespace SalaSzkolen -Name Powloka -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("shell32.dll")]
-public static extern void SHChangeNotify(int eventId, int flags, System.IntPtr item1, System.IntPtr item2);
-'@
-    [SalaSzkolen.Powloka]::SHChangeNotify(0x08000000, 0x1000, [IntPtr]::Zero, [IntPtr]::Zero)
-} catch { }
+try { [SalaSzkolen.Systemowe]::SHChangeNotify(0x08000000, 0x1000, [IntPtr]::Zero, [IntPtr]::Zero) } catch { }
 
 Zapisz '=== Koniec sprzątania.'

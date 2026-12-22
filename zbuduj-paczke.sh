@@ -8,6 +8,8 @@
 #    SalaSzkolen.zip  - cała paczka
 #    start.ps1        - pobieracz dla Windows  (irm .../start.ps1 | iex)
 #    start.sh         - pobieracz dla Linuksa  (curl .../start.sh | sudo bash)
+#    start.cmd        - pobieracz dla Windows  (wiersz polecenia cmd)
+#    wersja.txt       - wersja paczki (dla automatycznej aktualizacji)
 # =====================================================================
 set -euo pipefail
 
@@ -26,6 +28,11 @@ trap 'rm -rf "$TMP"' EXIT
 
 rm -rf "$DIST"; mkdir -p "$DIST" "$TMP/SalaSzkolen"
 cp -r "$TU/windows" "$TU/linux" "$TU/wzorzec" "$TU/aplikacje" "$TU/instaluj.cmd" "$TU/INSTRUKCJA.md" "$TMP/SalaSzkolen/"
+# Wersja paczki = skrót zawartości: zmienia się tylko, gdy zmieni się coś w paczce.
+# Automatyczna aktualizacja porównuje dist/wersja.txt z wersja.txt na komputerze.
+WERSJA="$(cd "$TMP/SalaSzkolen" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
+echo "$WERSJA" > "$TMP/SalaSzkolen/wersja.txt"
+cp "$TMP/SalaSzkolen/wersja.txt" "$DIST/wersja.txt"
 # Zip budowany Pythonem: polskie nazwy plików dostają znacznik UTF-8 (inaczej Windows -
 # tar, Expand-Archive - przekręca np. "Wysyłka"), a pliki zachowują uprawnienia (Linux).
 python3 -I - "$TMP" "$DIST/SalaSzkolen.zip" <<'PY'
@@ -47,7 +54,7 @@ REPO=""
 if [[ "$ADRES" =~ ^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/main/dist$ ]]; then REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"; fi
 sed -e "s|__ADRES_PACZKI__|$ADRES/SalaSzkolen.zip|" -e "s|__REPO__|$REPO|" -e 's/\r$//; s/$/\r/' "$TU/start.cmd" > "$DIST/start.cmd"
 
-echo "Gotowe: $DIST"
+echo "Gotowe: $DIST (wersja paczki $WERSJA)"
 ls -la "$DIST"
 echo
 echo "Polecenie dla Windows (PowerShell):"

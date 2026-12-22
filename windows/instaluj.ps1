@@ -9,8 +9,12 @@
 #  Zwykle uruchamiane przez instaluj.cmd, które najpierw kopiuje pliki
 #  do C:\Program Files\SalaSzkolen (robocopy), a potem woła ten skrypt z -PoKopiowaniu.
 #
-#  instaluj.ps1 -Odinstaluj  usuwa sprzątanie i zadanie startowe
+#  instaluj.ps1 -Odinstaluj  usuwa sprzątanie, zadanie startowe i ustawione zasady
 #                            (aplikacje i pliki na pulpitach zostają)
+#
+#  Zadanie "SalaSzkolen - kontrola aplikacji" (przy starcie i codziennie) uruchamia -Kontrola:
+#  najpierw sprawdza, czy na GitHubie jest nowa paczka (automatyczna aktualizacja),
+#  potem doinstalowuje brakujące aplikacje i przywraca ustawienia systemu.
 # =====================================================================
 param(
     [switch]$Kontrola,
@@ -44,7 +48,88 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-21 (7)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (8)' 'DarkGray'
+
+# Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
+# przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
+function Uruchom-Program([string]$program, [string[]]$argumenty) {
+    $stary = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { (& $program @argumenty 2>&1 | ForEach-Object { "$_" }) -join "`n" }
+    finally { $ErrorActionPreference = $stary }
+}
+
+# --- Zasady (polityki) w rejestrze HKLM --------------------------------------
+# Grupa = przełącznik w ustawienia.ps1. Włączony - wartość jest ustawiana, wyłączony - usuwana.
+function Lista-Zasad {
+    $chrome  = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+    $edge    = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+    $firefox = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'
+    $wu      = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    $okna    = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows'
+    @(
+        # Ciasteczka i dane stron tylko na czas pracy przeglądarki; historia zostaje.
+        # Przeglądarka startuje od nowej karty (przywrócenie sesji przywróciłoby też logowanie)
+        # i nie działa w tle po zamknięciu okna.
+        @('CzyscCiasteczka', $chrome, 'DefaultCookiesSetting', 4),
+        @('CzyscCiasteczka', $chrome, 'RestoreOnStartup', 5),
+        @('CzyscCiasteczka', $chrome, 'BackgroundModeEnabled', 0),
+        @('CzyscCiasteczka', $edge, 'DefaultCookiesSetting', 4),
+        @('CzyscCiasteczka', $edge, 'RestoreOnStartup', 5),
+        @('CzyscCiasteczka', $edge, 'BackgroundModeEnabled', 0),
+        @('CzyscCiasteczka', $edge, 'StartupBoostEnabled', 0),
+        @('CzyscCiasteczka', "$firefox\SanitizeOnShutdown", 'Cookies', 1),
+        @('CzyscCiasteczka', "$firefox\SanitizeOnShutdown", 'Sessions', 1),
+        # Windows Update: bez restartu w godzinach szkolenia i przy zalogowanym użytkowniku
+        @('BezRestartow', $wu, 'SetActiveHours', 1),
+        @('BezRestartow', $wu, 'ActiveHoursStart', [int]$Ustawienia.GodzinyPracyOd),
+        @('BezRestartow', $wu, 'ActiveHoursEnd', [int]$Ustawienia.GodzinyPracyDo),
+        @('BezRestartow', "$wu\AU", 'NoAutoRebootWithLoggedOnUsers', 1),
+        # Rozpraszacze: porady i reklamy, widżety, Copilot, czat Teams, ekrany powitalne
+        @('BezRozpraszaczy', "$okna\CloudContent", 'DisableWindowsConsumerFeatures', 1),
+        @('BezRozpraszaczy', "$okna\CloudContent", 'DisableSoftLanding', 1),
+        @('BezRozpraszaczy', "$okna\CloudContent", 'DisableConsumerAccountStateContent', 1),
+        @('BezRozpraszaczy', "$okna\Windows Feeds", 'EnableFeeds', 0),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh', 'AllowNewsAndInterests', 0),
+        @('BezRozpraszaczy', "$okna\WindowsCopilot", 'TurnOffWindowsCopilot', 1),
+        @('BezRozpraszaczy', "$okna\Windows Chat", 'ChatIcon', 3),
+        @('BezRozpraszaczy', $chrome, 'DefaultBrowserSettingEnabled', 0),
+        @('BezRozpraszaczy', $chrome, 'PromotionalTabsEnabled', 0),
+        @('BezRozpraszaczy', $edge, 'HideFirstRunExperience', 1),
+        @('BezRozpraszaczy', $edge, 'DefaultBrowserSettingEnabled', 0),
+        @('BezRozpraszaczy', $firefox, 'DontCheckDefaultBrowser', 1),
+        @('BezRozpraszaczy', $firefox, 'OverrideFirstRunPage', ''),
+        @('BezRozpraszaczy', $firefox, 'OverridePostUpdatePage', ''),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Adobe\Adobe Acrobat\DC\FeatureLockDown', 'bAcroSuppressUpsell', 1),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Adobe\Adobe Acrobat\DC\FeatureLockDown', 'bToggleFTE', 1),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Adobe\Adobe Acrobat\DC\FeatureLockDown', 'bIsSCReducedModeEnforcedEx', 1),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Adobe\Adobe Acrobat\DC\FeatureLockDown\cIPM', 'bShowMsgAtLaunch', 0),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureLockDown', 'bAcroSuppressUpsell', 1),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureLockDown', 'bToggleFTE', 1),
+        @('BezRozpraszaczy', 'HKLM:\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureLockDown\cIPM', 'bShowMsgAtLaunch', 0),
+        @('WylaczOneDrive', "$okna\OneDrive", 'DisableFileSyncNGSC', 1),
+        # Bez komunikatu "Nowa aplikacja może otwierać ten typ pliku"
+        @('DomyslneProgramy', "$okna\Explorer", 'NoNewAppAlert', 1)
+    )
+}
+
+function Utworz-Klucz([string]$klucz) {
+    # New-Item -Force na istniejącym kluczu kasuje jego wartości - dlatego najpierw Test-Path
+    if (-not (Test-Path -LiteralPath $klucz)) { New-Item -Path $klucz -Force | Out-Null }
+}
+
+function Ustaw-Zasady([switch]$UsunWszystkie) {
+    foreach ($z in Lista-Zasad) {
+        $grupa, $klucz, $nazwa, $wartosc = $z
+        if (-not $UsunWszystkie -and $Ustawienia[$grupa] -eq $true) {
+            Utworz-Klucz $klucz
+            $typ = if ($wartosc -is [string]) { 'String' } else { 'DWord' }
+            Set-ItemProperty -LiteralPath $klucz -Name $nazwa -Value $wartosc -Type $typ
+        } elseif (Test-Path -LiteralPath $klucz) {
+            Remove-ItemProperty -LiteralPath $klucz -Name $nazwa -ErrorAction SilentlyContinue
+        }
+    }
+}
+$KluczSkojarzen = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
 
 # =====================================================================
 #  ODINSTALOWANIE
@@ -54,6 +139,8 @@ if ($Odinstaluj) {
     Remove-Item -LiteralPath $SkrotAutostartu -Force -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -ErrorAction SilentlyContinue
+    Ustaw-Zasady -UsunWszystkie
+    Remove-ItemProperty -LiteralPath $KluczSkojarzen -Name 'DefaultAssociationsConfiguration' -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $StaryDocelowy -Recurse -Force -ErrorAction SilentlyContinue
     if ($FolderSkryptu -ne $Docelowy) {
         Remove-Item -LiteralPath $Docelowy -Recurse -Force -ErrorAction SilentlyContinue
@@ -78,13 +165,6 @@ if (-not $Kontrola -and -not $PoKopiowaniu) {
     if ($FolderSkryptu -eq $Docelowy) {
         Napisz "Uruchom instalację z paczki (pendrive / rozpakowany zip), nie z $Docelowy." 'Red'
         exit 1
-    }
-    # Programy typu icacls/takeown piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
-    # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
-    function Uruchom-Program([string]$program, [string[]]$argumenty) {
-        $stary = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        try { (& $program @argumenty 2>&1 | ForEach-Object { "$_" }) -join "`n" }
-        finally { $ErrorActionPreference = $stary }
     }
     if (Test-Path -LiteralPath $Docelowy) {
         # Folder po poprzedniej instalacji: zatrzymujemy działającą kontrolę przy starcie,
@@ -172,6 +252,9 @@ if (-not $Kontrola -and -not $PoKopiowaniu) {
     New-Item -ItemType Directory -Force -Path $aplikacjeCel | Out-Null
     Get-ChildItem -LiteralPath $aplikacjeZrodlo -Filter '*.msi' -ErrorAction SilentlyContinue |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $aplikacjeCel -Force }
+    # Wersja paczki - porównywana przez automatyczną aktualizację
+    $wersjaZrodlo = Join-Path $FolderPaczki 'wersja.txt'
+    if (Test-Path -LiteralPath $wersjaZrodlo) { Copy-Item -LiteralPath $wersjaZrodlo -Destination $Docelowy -Force }
     # Uprawnienia: C:\Program Files ma je od Windows - administratorzy i SYSTEM pełne,
     # zwykli użytkownicy tylko odczyt. Niczego nie zmieniamy.
 }
@@ -262,11 +345,76 @@ function Najnowsza-Wersja([string]$katalog, [string]$wzor) {
     return ($wersje | Sort-Object -Descending | Select-Object -First 1)
 }
 
-function Czekaj-Na-Internet {
+function Czekaj-Na-Internet([string]$serwer = 'pliki.ezdrp.eadministracja.nask.pl') {
     for ($i = 0; $i -lt 30; $i++) {
-        try { [void][System.Net.Dns]::GetHostAddresses('pliki.ezdrp.eadministracja.nask.pl'); return $true } catch { Start-Sleep -Seconds 10 }
+        try { [void][System.Net.Dns]::GetHostAddresses($serwer); return $true } catch { Start-Sleep -Seconds 10 }
     }
     return $false
+}
+
+# --- Automatyczna aktualizacja (tylko -Kontrola) ---------------------------
+# Porównuje wersja.txt z GitHuba z zainstalowaną. Gdy jest nowsza paczka: pobiera ją,
+# rozpakowuje i uruchamia jej instaluj.cmd (bez pauzy na końcu). Zwraca $true, gdy aktualizowała.
+function Sprawdz-Aktualizacje {
+    $adres = "$($Adresy.Aktualizacje)".TrimEnd('/')
+    if (-not $adres) { return $false }
+    $serwer = ([uri]$adres).Host
+    if (-not (Czekaj-Na-Internet $serwer)) {
+        Napisz 'Aktualizacja: brak internetu - sprawdzę przy następnej kontroli.' 'Yellow'
+        return $false
+    }
+    # GitHub trzyma pliki spod .../main/... w pamięci podręcznej - przypinamy adres do najnowszego commita
+    if ($adres -match '^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/main/(.+)$') {
+        try {
+            $commit = Invoke-RestMethod -Uri "https://api.github.com/repos/$($Matches[1])/$($Matches[2])/commits/main" `
+                      -UserAgent 'SalaSzkolen' -UseBasicParsing -TimeoutSec 60
+            $adres = "https://raw.githubusercontent.com/$($Matches[1])/$($Matches[2])/$($commit.sha)/$($Matches[3])"
+        } catch {
+            Napisz "Aktualizacja: nie udało się odczytać najnowszej wersji z GitHuba - $($_.Exception.Message)" 'Yellow'
+        }
+    }
+    $folder = Join-Path $env:TEMP 'SalaSzkolen-aktualizacja'
+    Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    try {
+        Pobierz "$adres/wersja.txt" (Join-Path $folder 'wersja.txt')
+        $nowa = (Get-Content -LiteralPath (Join-Path $folder 'wersja.txt') -TotalCount 1).Trim()
+        $obecna = if (Test-Path -LiteralPath (Join-Path $Docelowy 'wersja.txt')) {
+            (Get-Content -LiteralPath (Join-Path $Docelowy 'wersja.txt') -TotalCount 1).Trim() } else { '' }
+        if (-not $nowa -or $nowa -eq $obecna) {
+            Napisz "Aktualizacja: paczka jest aktualna ($obecna)." 'Green'
+            return $false
+        }
+        Napisz "Aktualizacja: nowa paczka $nowa (zainstalowana: $(if ($obecna) { $obecna } else { 'nieznana' }))" 'Cyan'
+        $zip = Join-Path $folder 'SalaSzkolen.zip'
+        Pobierz "$adres/SalaSzkolen.zip" $zip
+        $tar = Join-Path $env:WINDIR 'System32\tar.exe'
+        if (Test-Path -LiteralPath $tar) { Uruchom-Program $tar @('-xf', $zip, '-C', $folder) | Out-Null }
+        else { Expand-Archive -LiteralPath $zip -DestinationPath $folder -Force }
+        $cmd = Join-Path $folder 'SalaSzkolen\instaluj.cmd'
+        if (-not (Test-Path -LiteralPath $cmd)) { throw "w paczce nie ma $cmd" }
+        $env:SALA_BEZ_PAUZY = '1'
+        $log = Join-Path $Logi "aktualizacja-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
+        Napisz "Aktualizacja: instaluję nową paczkę (przebieg: $log)" 'Cyan'
+        $p = Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"`"$cmd`"`"" -Wait -PassThru -NoNewWindow `
+             -RedirectStandardOutput $log -RedirectStandardError "$log.bledy"
+        if ($p.ExitCode -eq 0) { Napisz 'Aktualizacja: zakończona.' 'Green' }
+        else { Napisz "Aktualizacja: instalator zakończył się kodem $($p.ExitCode) - szczegóły w $log" 'Yellow' }
+        return $true
+    } catch {
+        Napisz "Aktualizacja: BŁĄD - $($_.Exception.Message)" 'Red'
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+if ($Kontrola -and $Ustawienia.AutoAktualizacja) {
+    if (Sprawdz-Aktualizacje) {
+        # Nowa paczka zainstalowała się w całości (z brakującymi aplikacjami) - kontrola zrobiona
+        Stop-Transcript | Out-Null
+        exit 0
+    }
 }
 
 # =====================================================================
@@ -282,6 +430,8 @@ $jestNaskDesk   = [bool](Zainstalowane 'Nask*Desk*' | Where-Object { $_.DisplayV
 $jestQuickScan  = [bool](Zainstalowane 'QuickScan*')
 $jestLibre      = [bool](Zainstalowane 'LibreOffice*')
 $jestOpen       = [bool](Zainstalowane '*OpenOffice*')
+$jestAcrobat    = [bool](Zainstalowane 'Adobe Acrobat*')
+$jest7Zip       = [bool](Zainstalowane '7-Zip*')
 
 # Madkom Sygnatura: instalator z paczki, np. MadkomSygnaturaSetup-v1.2.2-x64.msi.
 # Instalujemy, gdy jej nie ma albo zainstalowana wersja jest starsza niż w paczce.
@@ -303,6 +453,8 @@ if ($Ustawienia.InstalujNaskDesk  -and ($Aktualizuj -or -not $jestNaskDesk))  { 
 if ($Ustawienia.InstalujQuickScan -and ($Aktualizuj -or -not $jestQuickScan)) { $doZrobienia += 'QuickScan' }
 if ($Ustawienia.InstalujLibreOffice -and -not $jestLibre)                 { $doZrobienia += 'LibreOffice' }
 if ($Ustawienia.InstalujOpenOffice  -and -not $jestOpen)                  { $doZrobienia += 'OpenOffice' }
+if ($Ustawienia.InstalujAcrobat     -and -not $jestAcrobat)               { $doZrobienia += 'Acrobat' }
+if ($Ustawienia.Instaluj7Zip        -and -not $jest7Zip)                  { $doZrobienia += '7-Zip' }
 if ($Ustawienia.InstalujSygnatura) {
     if (-not $msiSygnatura) { $Bledy.Add('Madkom Sygnatura - brak instalatora MadkomSygnaturaSetup-v*.msi w folderze aplikacje paczki') }
     elseif (-not $jestSygnatura) { $doZrobienia += 'Sygnatura' }
@@ -375,8 +527,12 @@ foreach ($co in $doZrobienia) {
                 Napisz "LibreOffice $v" 'Cyan'
                 $msi = Join-Path $Pobrane 'libreoffice.msi'
                 Pobierz "$($Adresy.LibreOffice)$v/win/x86_64/LibreOffice_$($v)_Win_x86-64.msi" $msi
-                # skrót na pulpicie publicznym; bez przejmowania plików Microsoft Office
-                Instaluj-Msi $msi 'LibreOffice' @('ALLUSERS=1', 'CREATEDESKTOPLINK=1', 'REGISTER_NO_MSO_TYPES=1',
+                # Skrót na pulpicie publicznym. Pliki Microsoft Office (.docx, .xlsx...) LibreOffice
+                # przejmuje tylko wtedy, gdy na komputerze nie ma Microsoft Office.
+                $jestOffice = (Test-Path 'HKLM:\SOFTWARE\Classes\Word.Application') -or
+                              [bool](Zainstalowane 'Microsoft Office*') -or [bool](Zainstalowane 'Microsoft 365*')
+                $typyMso = if ($jestOffice) { 'REGISTER_NO_MSO_TYPES=1' } else { 'REGISTER_ALL_MSO_TYPES=1' }
+                Instaluj-Msi $msi 'LibreOffice' @('ALLUSERS=1', 'CREATEDESKTOPLINK=1', $typyMso,
                                                   'ISCHECKFORPRODUCTUPDATES=0', 'QUICKSTART=0', 'REBOOTYESNO=No')
             }
             'OpenOffice' {
@@ -395,6 +551,40 @@ foreach ($co in $doZrobienia) {
                 if (Test-Path -LiteralPath $vc) { Start-Process -FilePath $vc -ArgumentList '/q', '/norestart' -Wait | Out-Null }
                 Instaluj-Msi $msiOO.FullName 'OpenOffice' @('ALLUSERS=1', 'CREATEDESKTOPLINK=1', 'REBOOT=ReallySuppress')
             }
+            'Acrobat' {
+                # Darmowy Adobe Acrobat Reader 64-bit (wielojęzyczny - po polsku w polskim Windows).
+                # Numer najnowszej wersji podaje serwis Adobe, np. 26.003.22210 -> plik ...2600322210_MUI.exe
+                $info = Invoke-RestMethod -Uri $Adresy.AcrobatWersja -UseBasicParsing -TimeoutSec 60
+                $v = ($info.products.reader | Where-Object { $_.displayName -like '*64*bit*' } | Select-Object -First 1).version
+                if (-not $v) { throw 'serwis Adobe nie podał numeru wersji Readera' }
+                $nr = $v -replace '\.', ''
+                Napisz "Adobe Acrobat Reader $v (ok. 800 MB)" 'Cyan'
+                $exe = Join-Path $Pobrane 'acrobat-reader.exe'
+                Pobierz "$($Adresy.Acrobat)$nr/AcroRdrDCx64$($nr)_MUI.exe" $exe
+                Napisz '  instaluję Adobe Acrobat Reader...'
+                $p = Start-Process -FilePath $exe -ArgumentList '/sAll', '/rs', '/msi', 'EULA_ACCEPT=YES' -Wait -PassThru
+                if ($p.ExitCode -in 0, 1641, 3010) { Napisz '  Adobe Acrobat Reader - zainstalowano.' 'Green' }
+                else { $Bledy.Add("Adobe Acrobat Reader - instalator zwrócił kod $($p.ExitCode)") }
+            }
+            '7-Zip' {
+                # Najnowszy instalator MSI z GitHuba autora; gdy się nie uda - ze strony 7-zip.org
+                $adres7z = $null
+                try {
+                    $wydanie = Invoke-RestMethod -Uri $Adresy.SiedemZip -UserAgent 'SalaSzkolen' -UseBasicParsing -TimeoutSec 60
+                    $adres7z = ($wydanie.assets | Where-Object { $_.name -match '^7z\d+-x64\.msi$' } | Select-Object -First 1).browser_download_url
+                } catch { }
+                if (-not $adres7z) {
+                    $strona = Join-Path $Pobrane '7zip.html'
+                    Pobierz $Adresy.SiedemZipStrona $strona
+                    $plik7z = [regex]::Match((Get-Content -LiteralPath $strona -Raw), 'a/7z\d+-x64\.msi').Value
+                    if (-not $plik7z) { throw 'nie znalazłem instalatora 7-Zip' }
+                    $adres7z = "https://www.7-zip.org/$plik7z"
+                }
+                Napisz "7-Zip ($(Split-Path $adres7z -Leaf))" 'Cyan'
+                $msi = Join-Path $Pobrane '7zip.msi'
+                Pobierz $adres7z $msi
+                Instaluj-Msi $msi '7-Zip'
+            }
             'Sygnatura' {
                 Napisz "Madkom Sygnatura (SIDAS Podpis Elektroniczny) $wersjaSygnatury" 'Cyan'
                 # ADDLOCAL=ALL - razem z autostartem komponentu przy starcie Windows
@@ -411,7 +601,7 @@ Remove-Item -LiteralPath $Pobrane -Recurse -Force -ErrorAction SilentlyContinue
 # =====================================================================
 #  4. Pulpit publiczny i Edge (żeby instalatory nie dokładały ikon)
 # =====================================================================
-New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Force | Out-Null
+Utworz-Klucz 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate'
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -Value 0 -Type DWord
 
 if ($Ustawienia.CzyscPulpitPubliczny) {
@@ -432,7 +622,77 @@ if ($Ustawienia.CzyscPulpitPubliczny) {
 }
 
 # =====================================================================
-#  5. Autostart i zadanie startowe (tylko pełna instalacja)
+#  5. Ustawienia systemu (przy instalacji i każdej kontroli - wracają, gdy ktoś je zmieni)
+# =====================================================================
+try {
+    Ustaw-Zasady
+    Napisz 'Zasady przeglądarek i Windows: ustawione.'
+} catch { $Bledy.Add("Zasady (rejestr) - $($_.Exception.Message)") }
+
+if ($Ustawienia.BezUsypiania) {
+    # Zasilanie z sieci: ekran nie gaśnie, komputer nie usypia (na baterii bez zmian)
+    foreach ($co in 'monitor-timeout-ac', 'standby-timeout-ac', 'hibernate-timeout-ac') {
+        Uruchom-Program 'powercfg.exe' @('/change', $co, '0') | Out-Null
+    }
+}
+
+if ($Ustawienia.DrukarkaPdf) {
+    try {
+        $funkcja = Get-WindowsOptionalFeature -Online -FeatureName 'Printing-PrintToPDFServices-Features' -ErrorAction Stop
+        if ($funkcja.State -ne 'Enabled') {
+            Napisz 'Włączam drukarkę Microsoft Print to PDF' 'Cyan'
+            Enable-WindowsOptionalFeature -Online -FeatureName 'Printing-PrintToPDFServices-Features' -All -NoRestart -ErrorAction Stop | Out-Null
+        }
+    } catch { $Bledy.Add("Microsoft Print to PDF - $($_.Exception.Message)") }
+}
+
+# --- Domyślne programy -----------------------------------------------------
+# Plik skojarzeń (jak z "dism /Export-DefaultAppAssociations"), stosowany przez Windows
+# przy każdym logowaniu (zasada DefaultAssociationsConfiguration) i dla nowych kont (dism).
+# Program dobierany po identyfikatorze (ProgId), który instalator zarejestrował dla rozszerzenia.
+function Program-Dla([string]$rozszerzenie, [string]$wzor) {
+    $klucz = "HKLM:\SOFTWARE\Classes\$rozszerzenie"
+    $kandydaci = @()
+    $domyslny = (Get-ItemProperty -LiteralPath $klucz -ErrorAction SilentlyContinue).'(default)'
+    if ($domyslny) { $kandydaci += $domyslny }
+    $lista = Get-Item -LiteralPath "$klucz\OpenWithProgids" -ErrorAction SilentlyContinue
+    if ($lista) { $kandydaci += $lista.GetValueNames() }
+    $kandydaci | Where-Object { $_ -like $wzor -and (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\$_") } | Select-Object -First 1
+}
+$PlikSkojarzen = Join-Path $Docelowy 'domyslne-programy.xml'
+if ($Ustawienia.DomyslneProgramy) {
+    $mapa = [ordered]@{}
+    foreach ($r in '.odt', '.ott', '.ods', '.ots', '.odp', '.otp', '.odg') { $mapa[$r] = 'LibreOffice*' }
+    # Pliki Microsoft Office -> LibreOffice tylko wtedy, gdy nie ma danego programu Office
+    if (-not (Test-Path 'HKLM:\SOFTWARE\Classes\Word.Application'))       { foreach ($r in '.doc', '.docx', '.rtf') { $mapa[$r] = 'LibreOffice*' } }
+    if (-not (Test-Path 'HKLM:\SOFTWARE\Classes\Excel.Application'))      { foreach ($r in '.xls', '.xlsx') { $mapa[$r] = 'LibreOffice*' } }
+    if (-not (Test-Path 'HKLM:\SOFTWARE\Classes\PowerPoint.Application')) { foreach ($r in '.ppt', '.pptx') { $mapa[$r] = 'LibreOffice*' } }
+    $mapa['.pdf'] = 'Acro*'
+    $wiersze = foreach ($r in $mapa.Keys) {
+        $progId = Program-Dla $r $mapa[$r]
+        if ($progId) {
+            $aplikacja = if ($mapa[$r] -eq 'Acro*') { 'Adobe Acrobat Reader' } else { 'LibreOffice' }
+            "  <Association Identifier=`"$r`" ProgId=`"$progId`" ApplicationName=`"$aplikacja`" />"
+        }
+    }
+    if ($wiersze) {
+        $xml = "<?xml version=`"1.0`" encoding=`"UTF-8`"?>`r`n<DefaultAssociations>`r`n" + ($wiersze -join "`r`n") + "`r`n</DefaultAssociations>`r`n"
+        $stary = if (Test-Path -LiteralPath $PlikSkojarzen) { [IO.File]::ReadAllText($PlikSkojarzen) } else { '' }
+        if ($xml -ne $stary) {
+            [IO.File]::WriteAllText($PlikSkojarzen, $xml, (New-Object Text.UTF8Encoding($false)))
+            Uruchom-Program 'dism.exe' @('/Online', "/Import-DefaultAppAssociations:$PlikSkojarzen") | Out-Null
+            Napisz "Domyślne programy: $(@($wiersze).Count) typów plików (LibreOffice, Acrobat Reader)" 'Cyan'
+        }
+        Utworz-Klucz $KluczSkojarzen
+        Set-ItemProperty -LiteralPath $KluczSkojarzen -Name 'DefaultAssociationsConfiguration' -Value $PlikSkojarzen -Type String
+    }
+} else {
+    Remove-ItemProperty -LiteralPath $KluczSkojarzen -Name 'DefaultAssociationsConfiguration' -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $PlikSkojarzen -Force -ErrorAction SilentlyContinue
+}
+
+# =====================================================================
+#  6. Autostart i zadanie startowe (tylko pełna instalacja)
 # =====================================================================
 if (-not $Kontrola) {
     Napisz 'Dodaję sprzątanie pulpitu do Autostartu (dla wszystkich kont)' 'Cyan'
@@ -445,18 +705,26 @@ if (-not $Kontrola) {
     $lnk.IconLocation = "$env:WINDIR\System32\imageres.dll,54"
     $lnk.Save()
 
-    Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     if ($Ustawienia.KontrolaPrzyStarcie) {
-        Napisz "Tworzę zadanie '$NazwaZadania' (przy starcie komputera, konto SYSTEM)" 'Cyan'
+        $kiedy = 'przy starcie komputera'
+        $wyzwalacze = @(New-ScheduledTaskTrigger -AtStartup)
+        $wyzwalacze[0].Delay = 'PT2M'
+        if ($Ustawienia.GodzinaKontroli) {
+            $wyzwalacze += New-ScheduledTaskTrigger -Daily -At $Ustawienia.GodzinaKontroli
+            $kiedy += " i codziennie o $($Ustawienia.GodzinaKontroli)"
+        }
+        Napisz "Tworzę zadanie '$NazwaZadania' ($kiedy, konto SYSTEM)" 'Cyan'
         $akcja = New-ScheduledTaskAction -Execute 'powershell.exe' `
                  -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Docelowy\instaluj.ps1`" -Kontrola"
-        $wyzwalacz = New-ScheduledTaskTrigger -AtStartup
-        $wyzwalacz.Delay = 'PT2M'
         $konto = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
         $opcje = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-                 -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-        Register-ScheduledTask -TaskName $NazwaZadania -Action $akcja -Trigger $wyzwalacz -Principal $konto -Settings $opcje `
-            -Description 'Sprawdza przy starcie, czy aplikacje sali szkoleniowej są zainstalowane, i doinstalowuje brakujące.' | Out-Null
+                 -ExecutionTimeLimit (New-TimeSpan -Hours 4)
+        # -Force zamiast usuwania zadania: instalacja uruchomiona przez automatyczną aktualizację
+        # działa wewnątrz tego zadania i nie może go skasować
+        Register-ScheduledTask -TaskName $NazwaZadania -Action $akcja -Trigger $wyzwalacze -Principal $konto -Settings $opcje -Force `
+            -Description 'Sala szkoleniowa: doinstalowuje brakujące aplikacje, przywraca ustawienia i pobiera nową paczkę (automatyczna aktualizacja).' | Out-Null
+    } else {
+        Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     }
 }
 

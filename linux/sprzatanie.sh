@@ -4,6 +4,10 @@
 #  Uruchamia się przy każdym logowaniu do środowiska graficznego
 #  (/etc/xdg/autostart/sala-szkolen-sprzatanie.desktop).
 #
+#  Pulpit (pliki użytkowników, pliki testowe, skróty, ikony, tapeta), Kosz,
+#  foldery Pobrane/Dokumenty/Obrazy, ciasteczka przeglądarek, wygaszanie ekranu,
+#  domyślne programy (LibreOffice) i domyślna drukarka PDF.
+#
 #  Wyłączenie: Ustawienia > Sesja i uruchamianie (XFCE) albo
 #  Aplikacje startowe (GNOME/Cinnamon/MATE) > odznacz "Sprzątanie pulpitu".
 # =====================================================================
@@ -117,6 +121,32 @@ while IFS= read -r -d '' el; do
     skrot_programu "$el" && continue
     if rm -rf -- "$el"; then zapisz "Usunięto: $nazwa"; else zapisz "NIE udało się usunąć: $nazwa"; fi
 done < <(find "$PULPIT" -mindepth 1 -maxdepth 1 -print0)
+
+# --- 1b. Foldery użytkownika (Pobrane, Dokumenty, Obrazy...) ---------------
+for nazwa in ${CZYSC_FOLDERY:-}; do
+    case "$nazwa" in
+        Pobrane)   klucz=DOWNLOAD;  zapasowy=Downloads ;;
+        Dokumenty) klucz=DOCUMENTS; zapasowy=Documents ;;
+        Obrazy)    klucz=PICTURES;  zapasowy=Pictures ;;
+        Muzyka)    klucz=MUSIC;     zapasowy=Music ;;
+        Wideo)     klucz=VIDEOS;    zapasowy=Videos ;;
+        *) zapisz "CZYSC_FOLDERY: nieznana nazwa '$nazwa' - pomijam."; continue ;;
+    esac
+    if command -v xdg-user-dir >/dev/null 2>&1; then folder="$(xdg-user-dir "$klucz" 2>/dev/null)"
+    elif [ -d "$HOME/$nazwa" ]; then folder="$HOME/$nazwa"
+    else folder="$HOME/$zapasowy"; fi
+    folder="${folder%/}"
+    # Bezpiecznik: tylko podfolder katalogu domowego - nie sam katalog domowy i nie pulpit
+    case "$folder" in
+        "$HOME"/?*) ;;
+        *) zapisz "Pomijam folder $nazwa (${folder:-nieustawiony}) - to nie podfolder katalogu domowego."; continue ;;
+    esac
+    [ "$folder" = "${PULPIT%/}" ] && continue
+    [ -d "$folder" ] || continue
+    while IFS= read -r -d '' el; do
+        if rm -rf -- "$el"; then zapisz "Usunięto ($nazwa): $(basename "$el")"; else zapisz "NIE udało się usunąć ($nazwa): $el"; fi
+    done < <(find "$folder" -mindepth 1 -maxdepth 1 -print0)
+done
 
 # --- 2. Przywracanie plików testowych ------------------------------------
 if [ -n "$FOLDER_PLIKOW_TESTOWYCH" ]; then
@@ -252,6 +282,108 @@ if [ "${TAPETA:-1}" = 1 ] && [ -f "$TAPETA_PLIK" ]; then
             gset org.gnome.desktop.background picture-options zoom ;;
     esac
     zapisz "Ustawiono tapetę MADKOM."
+fi
+
+# --- 7. Ciasteczka przeglądarek -------------------------------------------
+# Kasujemy ciasteczka i dane stron (zalogowania). Historia, zakładki i hasła zostają.
+# Działającej przeglądarki nie ruszamy - jej ciasteczka skasuje zasada przy zamknięciu.
+dziala() { pgrep -u "$UZYTKOWNIK" -x "$1" >/dev/null 2>&1; }
+usun_dane() {   # $1 = folder profilu, dalej: co usunąć
+    local profil="${1%/}" c; shift
+    for c in "$@"; do
+        if [ -e "$profil/$c" ]; then
+            rm -rf -- "${profil:?}/$c" && zapisz "Usunięto: $profil/$c"
+        fi
+    done
+    return 0
+}
+if [ "${CZYSC_CIASTECZKA:-0}" = 1 ]; then
+    KONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+    for para in google-chrome:chrome chromium:chromium microsoft-edge:msedge; do
+        katalog="$KONFIG/${para%%:*}"; proces="${para#*:}"
+        [ -d "$katalog" ] || continue
+        if dziala "$proces"; then zapisz "$proces działa - ciasteczek nie ruszam."; continue; fi
+        for profil in "$katalog/Default" "$katalog"/Profile\ *; do
+            [ -d "$profil" ] || continue
+            usun_dane "$profil" Cookies Cookies-journal Network/Cookies Network/Cookies-journal \
+                "Local Storage" "Session Storage" IndexedDB
+        done
+    done
+    if dziala firefox || dziala firefox-esr || dziala firefox-bin; then
+        zapisz "Firefox działa - ciasteczek nie ruszam."
+    else
+        for baza in "$HOME/.mozilla/firefox" "$HOME/snap/firefox/common/.mozilla/firefox" "$KONFIG/mozilla/firefox"; do
+            for profil in "$baza"/*/; do
+                [ -f "$profil/prefs.js" ] || [ -f "$profil/times.json" ] || continue
+                usun_dane "$profil" cookies.sqlite cookies.sqlite-wal cookies.sqlite-shm \
+                    webappsstore.sqlite webappsstore.sqlite-wal webappsstore.sqlite-shm \
+                    sessionstore.jsonlz4 sessionstore-backups storage/default
+            done
+        done
+    fi
+fi
+
+# --- 8. Ekran nie gaśnie, wygaszacz wyłączony ---------------------------
+if [ "${BEZ_USYPIANIA:-0}" = 1 ]; then
+    case "$PULPIT_SRODOWISKO" in
+        *xfce*)
+            if command -v xfconf-query >/dev/null 2>&1; then
+                xp() { xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$4" 2>/dev/null || xfconf-query -c "$1" -p "$2" -s "$4" 2>/dev/null; }
+                xp xfce4-power-manager /xfce4-power-manager/dpms-enabled bool false
+                xp xfce4-power-manager /xfce4-power-manager/blank-on-ac int 0
+                xp xfce4-screensaver /saver/enabled bool false
+            fi ;;
+        *cinnamon*)
+            gset org.cinnamon.desktop.session idle-delay 0
+            gset org.cinnamon.settings-daemon.plugins.power sleep-display-ac 0
+            gset org.cinnamon.settings-daemon.plugins.power sleep-inactive-ac-timeout 0 ;;
+        *mate*)
+            gset org.mate.screensaver idle-activation-enabled false
+            gset org.mate.power-manager sleep-display-ac 0
+            gset org.mate.power-manager sleep-computer-ac 0 ;;
+        *kde*|*plasma*)
+            for kw in kwriteconfig6 kwriteconfig5; do
+                command -v "$kw" >/dev/null 2>&1 || continue
+                "$kw" --file kscreenlockerrc --group Daemon --key Autolock false
+                "$kw" --file powerdevilrc --group AC --group Display --key TurnOffDisplayWhenIdle false
+                "$kw" --file powerdevilrc --group AC --group SuspendAndShutdown --key AutoSuspendAction 0
+                break
+            done ;;
+        *)
+            gset org.gnome.desktop.session idle-delay 0
+            gset org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing ;;
+    esac
+    # Wygaszacz i oszczędzanie energii samego serwera X
+    if [ -n "${DISPLAY:-}" ] && command -v xset >/dev/null 2>&1; then xset s off -dpms 2>/dev/null; fi
+    zapisz "Wygaszanie ekranu wyłączone."
+fi
+
+# --- 9. Domyślne programy: dokumenty -> LibreOffice ------------------------
+if [ "${DOMYSLNE_PROGRAMY:-0}" = 1 ] && command -v xdg-mime >/dev/null 2>&1; then
+    domyslny() {   # $1 = plik .desktop, dalej typy MIME
+        local program="$1"; shift
+        znajdz_desktop "$program" >/dev/null && xdg-mime default "$program" "$@" 2>/dev/null
+        return 0
+    }
+    domyslny libreoffice-writer.desktop application/vnd.oasis.opendocument.text \
+        application/vnd.oasis.opendocument.text-template application/msword application/rtf \
+        application/vnd.openxmlformats-officedocument.wordprocessingml.document
+    domyslny libreoffice-calc.desktop application/vnd.oasis.opendocument.spreadsheet \
+        application/vnd.oasis.opendocument.spreadsheet-template application/vnd.ms-excel \
+        application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    domyslny libreoffice-impress.desktop application/vnd.oasis.opendocument.presentation \
+        application/vnd.oasis.opendocument.presentation-template application/vnd.ms-powerpoint \
+        application/vnd.openxmlformats-officedocument.presentationml.presentation
+    domyslny libreoffice-draw.desktop application/vnd.oasis.opendocument.graphics
+fi
+
+# --- 10. Domyślna drukarka PDF ---------------------------------------------
+if [ "${DRUKARKA_PDF:-0}" = 1 ] && command -v lpstat >/dev/null 2>&1 && command -v lpoptions >/dev/null 2>&1; then
+    KOLEJKA_PDF="$(LC_ALL=C lpstat -v 2>/dev/null | awk '/cups-pdf:/ { sub(":", "", $3); print $3; exit }')"
+    DOMYSLNA="$(LC_ALL=C lpstat -d 2>/dev/null | awk -F': ' '{ print $2 }')"
+    if [ -n "$KOLEJKA_PDF" ] && [ "$DOMYSLNA" != "$KOLEJKA_PDF" ]; then
+        lpoptions -d "$KOLEJKA_PDF" >/dev/null 2>&1 && zapisz "Domyślna drukarka: $KOLEJKA_PDF"
+    fi
 fi
 
 # Odświeżenie pulpitu XFCE

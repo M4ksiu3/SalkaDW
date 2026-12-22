@@ -6,7 +6,11 @@
 #  sudo bash instaluj.sh              pełna instalacja
 #  sudo bash instaluj.sh --kontrola   tylko doinstalowanie brakujących aplikacji
 #                                     (uruchamia to usługa przy starcie)
-#  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie i usługę startową
+#  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie, usługę startową i ustawione zasady
+#
+#  Usługa sala-szkolen-kontrola (przy starcie i codziennie, timer) uruchamia --kontrola:
+#  najpierw sprawdza, czy pod ADRES_AKTUALIZACJI jest nowa paczka (automatyczna
+#  aktualizacja), potem doinstalowuje brakujące aplikacje i przywraca ustawienia systemu.
 #
 #  Uwaga: NASK Desk i QuickScan istnieją tylko dla Windows - tu się nie instalują.
 #  Madkom Sygnatura instaluje się z folderu aplikacje/ paczki (bez internetu).
@@ -16,6 +20,11 @@ set -uo pipefail
 DOCELOWY=/opt/sala-szkolen
 AUTOSTART=/etc/xdg/autostart/sala-szkolen-sprzatanie.desktop
 USLUGA=/etc/systemd/system/sala-szkolen-kontrola.service
+TIMER=/etc/systemd/system/sala-szkolen-kontrola.timer
+POLITYKI_CHROMOWE=(/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/opt/edge/policies/managed)
+PLIK_POLITYK=sala-szkolen.json
+APT_BEZ_RESTARTU=/etc/apt/apt.conf.d/52sala-szkolen
+CELE_USYPIANIA=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
 SYGNATURA_FOLDER=/opt/madkom-sygnatura
 SYGNATURA_MENU=/usr/share/applications/madkom-sygnatura.desktop
 SYGNATURA_AUTOSTART=/etc/xdg/autostart/madkom-sygnatura.desktop
@@ -35,11 +44,104 @@ if [ "$(id -u)" -ne 0 ]; then echo "Uruchom jako root: sudo bash $0" >&2; exit 1
 napisz() { echo "$(date +%T)  $*"; }
 BLEDY=()
 
+czekaj_na_internet() {   # $1 = serwer do sprawdzenia
+    for _ in $(seq 1 30); do
+        getent hosts "${1:-dl.google.com}" >/dev/null 2>&1 && return 0
+        sleep 10
+    done
+    return 1
+}
+
+# --- Zasady przeglądarek Chrome / Chromium / Edge (pliki JSON) -------------------
+polityki_przegladarek() {   # $1 = 1 ustaw wg ustawień, 0 usuń
+    local wpisy=() k tekst
+    if [ "$1" = 1 ]; then
+        # ciasteczka tylko na czas pracy przeglądarki, start od nowej karty, bez pracy w tle
+        [ "${CZYSC_CIASTECZKA:-0}" = 1 ] && wpisy+=('"DefaultCookiesSetting": 4' '"RestoreOnStartup": 5' '"BackgroundModeEnabled": false')
+        [ "${BEZ_ROZPRASZACZY:-0}" = 1 ] && wpisy+=('"DefaultBrowserSettingEnabled": false' '"PromotionalTabsEnabled": false' '"HideFirstRunExperience": true')
+    fi
+    for k in "${POLITYKI_CHROMOWE[@]}"; do
+        if [ ${#wpisy[@]} -gt 0 ]; then
+            tekst="$(printf '  %s,\n' "${wpisy[@]}")"
+            mkdir -p "$k" && printf '{\n%s\n}\n' "${tekst%,}" > "$k/$PLIK_POLITYK" && chmod 0644 "$k/$PLIK_POLITYK" \
+                || BLEDY+=("Zasady przeglądarki - $k/$PLIK_POLITYK")
+        else
+            rm -f "$k/$PLIK_POLITYK"
+        fi
+    done
+}
+
+# --- Zasady Firefoksa (policies.json) ---------------------------------------
+# Dopisujemy nasze zasady do pliku dystrybucji (np. Kali ma tam własne). Oryginał zostaje
+# w policies.json.sala-szkolen-kopia i wraca przy odinstalowaniu albo wyłączeniu ustawień.
+polityki_firefox() {   # $1 = 1 ustaw wg ustawień, 0 przywróć oryginał
+    local cele=() d plik
+    for d in /usr/lib/firefox /usr/lib/firefox-esr /usr/lib64/firefox /usr/lib64/firefox-esr /opt/firefox; do
+        [ -d "$d" ] && cele+=("$d/distribution/policies.json")
+    done
+    if [ -e /snap/bin/firefox ] || [ -f /etc/firefox/policies/policies.json ]; then cele+=(/etc/firefox/policies/policies.json); fi
+    [ ${#cele[@]} -eq 0 ] && return 0
+    if ! command -v python3 >/dev/null 2>&1; then
+        [ "$1" = 1 ] && BLEDY+=("Firefox - brak python3, zasady nie ustawione")
+        return 0
+    fi
+    for plik in "${cele[@]}"; do
+        python3 -I - "$plik" "$1" "${CZYSC_CIASTECZKA:-0}" "${BEZ_ROZPRASZACZY:-0}" <<'PY' || BLEDY+=("Firefox - zasady w $plik")
+import json, os, sys
+plik, ustaw = sys.argv[1], sys.argv[2] == '1'
+ciasteczka, rozpraszacze = sys.argv[3] == '1', sys.argv[4] == '1'
+kopia = plik + '.sala-szkolen-kopia'
+if not os.path.exists(kopia):
+    if not ustaw:
+        sys.exit(0)
+    os.makedirs(os.path.dirname(plik), exist_ok=True)
+    with open(kopia, 'w', encoding='utf-8') as f:   # pusta kopia = pliku wcześniej nie było
+        f.write(open(plik, encoding='utf-8').read() if os.path.exists(plik) else '')
+oryginal = open(kopia, encoding='utf-8').read()
+dodatki = {}
+if ustaw and ciasteczka:
+    dodatki['SanitizeOnShutdown'] = {'Cookies': True, 'Sessions': True}
+if ustaw and rozpraszacze:
+    dodatki.update({'DontCheckDefaultBrowser': True, 'OverrideFirstRunPage': '', 'OverridePostUpdatePage': ''})
+if not dodatki:
+    if oryginal:
+        open(plik, 'w', encoding='utf-8').write(oryginal)
+    elif os.path.exists(plik):
+        os.remove(plik)
+    os.remove(kopia)
+    sys.exit(0)
+dane = json.loads(oryginal) if oryginal.strip() else {}
+dane.setdefault('policies', {}).update(dodatki)
+with open(plik, 'w', encoding='utf-8') as f:
+    f.write(json.dumps(dane, indent=2, ensure_ascii=False) + '\n')
+os.chmod(plik, 0o644)
+PY
+    done
+}
+
+usypianie() {   # $1 = 1 zablokuj usypianie, 0 przywróć (tylko jeśli my blokowaliśmy)
+    command -v systemctl >/dev/null 2>&1 || return 0
+    local znacznik="$DOCELOWY/.usypianie-zablokowane"
+    if [ "$1" = 1 ]; then
+        if [ ! -f "$znacznik" ]; then
+            systemctl mask "${CELE_USYPIANIA[@]}" >/dev/null 2>&1 && touch "$znacznik" && napisz "Usypianie komputera wyłączone."
+        fi
+    elif [ -f "$znacznik" ]; then
+        systemctl unmask "${CELE_USYPIANIA[@]}" >/dev/null 2>&1
+        rm -f "$znacznik"
+        napisz "Usypianie komputera przywrócone."
+    fi
+}
+
 # =====================================================================
 if [ "$TRYB" = odinstaluj ]; then
+    systemctl disable --now sala-szkolen-kontrola.timer 2>/dev/null
     systemctl disable --now sala-szkolen-kontrola.service 2>/dev/null
-    rm -f "$AUTOSTART" "$USLUGA"
+    rm -f "$AUTOSTART" "$USLUGA" "$TIMER" "$APT_BEZ_RESTARTU"
     systemctl daemon-reload 2>/dev/null
+    polityki_przegladarek 0
+    polityki_firefox 0
+    usypianie 0
     rm -rf "$DOCELOWY"
     napisz "Usunięto sprzątanie i usługę. Aplikacje zostały zainstalowane."
     exit 0
@@ -58,6 +160,8 @@ if [ "$TRYB" = pelny ]; then
     install -m 0755 "$FOLDER_SKRYPTU/instaluj.sh"   "$DOCELOWY/instaluj.sh"
     install -m 0755 "$FOLDER_SKRYPTU/sprzatanie.sh" "$DOCELOWY/sprzatanie.sh"
     install -m 0644 "$FOLDER_SKRYPTU/ustawienia.conf" "$DOCELOWY/ustawienia.conf"
+    # Wersja paczki - porównywana przez automatyczną aktualizację
+    if [ -f "$FOLDER_PACZKI/wersja.txt" ]; then install -m 0644 "$FOLDER_PACZKI/wersja.txt" "$DOCELOWY/wersja.txt"; fi
     rm -rf "$DOCELOWY/wzorzec"
     cp -r "$FOLDER_PACZKI/wzorzec" "$DOCELOWY/wzorzec"
     chown -R root:root "$DOCELOWY"
@@ -76,6 +180,46 @@ fi
 # shellcheck source=ustawienia.conf
 . "$DOCELOWY/ustawienia.conf"
 [ "$TRYB" = kontrola ] && [ "$KONTROLA_PRZY_STARCIE" != 1 ] && exit 0
+
+# =====================================================================
+#  Automatyczna aktualizacja (tylko --kontrola)
+# =====================================================================
+sprawdz_aktualizacje() {   # kod 0 = zainstalowano nową paczkę
+    local adres="${ADRES_AKTUALIZACJI%/}" serwer sha nowa obecna tmp kod
+    [ -n "$adres" ] || return 1
+    serwer="${adres#*://}"; serwer="${serwer%%/*}"
+    if ! czekaj_na_internet "$serwer"; then napisz "Aktualizacja: brak internetu - sprawdzę przy następnej kontroli."; return 1; fi
+    # GitHub trzyma pliki spod .../main/... w pamięci podręcznej - przypinamy adres do najnowszego commita
+    if [[ "$adres" =~ ^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/main/(.+)$ ]]; then
+        local repo="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" reszta="${BASH_REMATCH[3]}"
+        sha="$(curl -fsSL -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$repo/commits/main" 2>/dev/null || true)"
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && adres="https://raw.githubusercontent.com/$repo/$sha/$reszta"
+    fi
+    nowa="$(curl -fsSL --retry 3 "$adres/wersja.txt" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    obecna="$(head -n 1 "$DOCELOWY/wersja.txt" 2>/dev/null | tr -d '[:space:]')"
+    if [ -z "$nowa" ] || [ "$nowa" = "$obecna" ]; then
+        napisz "Aktualizacja: paczka jest aktualna (${obecna:-wersja nieznana})."
+        return 1
+    fi
+    napisz "Aktualizacja: nowa paczka $nowa (zainstalowana: ${obecna:-nieznana})"
+    tmp="$(mktemp -d)"
+    if ! curl -fsSL --retry 3 -o "$tmp/paczka.zip" "$adres/SalaSzkolen.zip"; then
+        napisz "Aktualizacja: BŁĄD pobierania $adres/SalaSzkolen.zip"; rm -rf "$tmp"; return 1
+    fi
+    if command -v unzip >/dev/null 2>&1; then unzip -q "$tmp/paczka.zip" -d "$tmp"
+    else python3 -I -m zipfile -e "$tmp/paczka.zip" "$tmp"; fi
+    if [ ! -f "$tmp/SalaSzkolen/linux/instaluj.sh" ]; then
+        napisz "Aktualizacja: BŁĄD - w paczce nie ma linux/instaluj.sh"; rm -rf "$tmp"; return 1
+    fi
+    bash "$tmp/SalaSzkolen/linux/instaluj.sh"; kod=$?
+    rm -rf "$tmp"
+    napisz "Aktualizacja: zakończona (kod $kod)."
+    return 0
+}
+if [ "$TRYB" = kontrola ] && [ "${AUTO_AKTUALIZACJA:-0}" = 1 ]; then
+    # nowa paczka zainstalowała się w całości (z brakującymi aplikacjami) - kontrola zrobiona
+    sprawdz_aktualizacje && exit 0
+fi
 
 # =====================================================================
 #  2. Aplikacje
@@ -130,20 +274,15 @@ POBRANE="$(mktemp -d)"
 trap 'rm -rf "$POBRANE"' EXIT
 export DEBIAN_FRONTEND=noninteractive
 
-czekaj_na_internet() {
-    for _ in $(seq 1 30); do
-        getent hosts dl.google.com >/dev/null 2>&1 && return 0
-        sleep 10
-    done
-    return 1
-}
-
 DO_ZROBIENIA=()
 [ "$INSTALUJ_FIREFOX" = 1 ] && ! command -v firefox >/dev/null 2>&1 && ! command -v firefox-esr >/dev/null 2>&1 && DO_ZROBIENIA+=(firefox)
 [ "$INSTALUJ_CHROME" = 1 ]  && ! command -v google-chrome >/dev/null 2>&1 && DO_ZROBIENIA+=(chrome)
 [ "$INSTALUJ_EDGE" = 1 ]    && ! command -v microsoft-edge >/dev/null 2>&1 && DO_ZROBIENIA+=(edge)
 [ "${INSTALUJ_LIBREOFFICE:-0}" = 1 ] && ! command -v libreoffice >/dev/null 2>&1 && DO_ZROBIENIA+=(libreoffice)
 [ "${INSTALUJ_OPENOFFICE:-0}" = 1 ]  && [ ! -x /opt/openoffice4/program/soffice ] && DO_ZROBIENIA+=(openoffice)
+[ "${INSTALUJ_7ZIP:-0}" = 1 ] && ! command -v 7z >/dev/null 2>&1 && ! command -v 7zz >/dev/null 2>&1 \
+    && ! command -v 7za >/dev/null 2>&1 && DO_ZROBIENIA+=(7zip)
+[ "${DRUKARKA_PDF:-0}" = 1 ] && [ ! -e /usr/lib/cups/backend/cups-pdf ] && DO_ZROBIENIA+=(drukarka-pdf)
 
 if [ ${#DO_ZROBIENIA[@]} -eq 0 ]; then
     napisz "Wszystkie aplikacje są już zainstalowane."
@@ -210,6 +349,14 @@ elif [ -n "$MP" ]; then
                     mapfile -t MENU < <(find "$POBRANE/oo" -path '*desktop-integration*' -name '*redhat-menus*.rpm')
                     dnf install -y -q "${PAKIETY[@]}" "${MENU[@]}" || BLEDY+=("OpenOffice $WERSJA_OO")
                 fi ;;
+            apt:7zip)
+                apt-get install -y -qq 7zip || apt-get install -y -qq p7zip-full || BLEDY+=("7-Zip") ;;
+            dnf:7zip)
+                dnf install -y -q 7zip || dnf install -y -q p7zip p7zip-plugins || BLEDY+=("7-Zip") ;;
+            apt:drukarka-pdf)
+                apt-get install -y -qq printer-driver-cups-pdf || BLEDY+=("Drukarka PDF (printer-driver-cups-pdf)") ;;
+            dnf:drukarka-pdf)
+                dnf install -y -q cups-pdf || BLEDY+=("Drukarka PDF (cups-pdf)") ;;
             dnf:edge)
                 if [ "$ARCH" != x86_64 ]; then BLEDY+=("Edge - tylko komputery 64-bit (x86_64)"); continue; fi
                 rpm --import https://packages.microsoft.com/keys/microsoft.asc
@@ -227,7 +374,35 @@ EOF
 fi
 
 # =====================================================================
-#  3. Autostart sprzątania i usługa kontrolna (tylko pełna instalacja)
+#  3. Ustawienia systemu (przy instalacji i każdej kontroli)
+# =====================================================================
+polityki_przegladarek 1
+polityki_firefox 1
+usypianie "${BEZ_USYPIANIA:-0}"
+
+if [ "$MP" = apt ] && [ "${BEZ_RESTARTOW:-0}" = 1 ]; then
+    mkdir -p "$(dirname "$APT_BEZ_RESTARTU")"
+    printf '%s\n' '// SalaSzkolen: bez automatycznego restartu po aktualizacjach' \
+        'Unattended-Upgrade::Automatic-Reboot "false";' > "$APT_BEZ_RESTARTU"
+else
+    rm -f "$APT_BEZ_RESTARTU"
+fi
+
+# Drukarka PDF: Debian tworzy kolejkę "PDF" sam; gdy jej nie ma - dodajemy
+if [ "${DRUKARKA_PDF:-0}" = 1 ] && [ -e /usr/lib/cups/backend/cups-pdf ] && command -v lpadmin >/dev/null 2>&1; then
+    command -v systemctl >/dev/null 2>&1 && systemctl enable --now cups >/dev/null 2>&1
+    if ! lpstat -v 2>/dev/null | grep -q 'cups-pdf:'; then
+        PPD_PDF="$(find /usr/share/ppd /usr/share/cups/model -iname 'CUPS-PDF*.ppd*' 2>/dev/null | head -n 1)"
+        if [ -n "$PPD_PDF" ] && lpadmin -p PDF -E -v cups-pdf:/ -P "$PPD_PDF" 2>/dev/null; then
+            napisz "Dodano drukarkę PDF."
+        else
+            BLEDY+=("Drukarka PDF - dodaj ją ręcznie (Ustawienia > Drukarki, urządzenie cups-pdf:/)")
+        fi
+    fi
+fi
+
+# =====================================================================
+#  4. Autostart sprzątania i usługa kontrolna (tylko pełna instalacja)
 # =====================================================================
 if [ "$TRYB" = pelny ]; then
     napisz "Dodaję sprzątanie pulpitu do autostartu (wszystkie konta)"
@@ -261,11 +436,30 @@ TimeoutStartSec=2h
 [Install]
 WantedBy=multi-user.target
 EOF
+            if [ -n "${GODZINA_KONTROLI:-}" ]; then
+                napisz "Tworzę timer sala-szkolen-kontrola (codziennie o $GODZINA_KONTROLI)"
+                cat > "$TIMER" <<EOF
+[Unit]
+Description=SalaSzkolen - codzienna kontrola aplikacji i aktualizacja
+
+[Timer]
+OnCalendar=*-*-* ${GODZINA_KONTROLI}:00
+Unit=sala-szkolen-kontrola.service
+
+[Install]
+WantedBy=timers.target
+EOF
+            else
+                systemctl disable --now sala-szkolen-kontrola.timer 2>/dev/null
+                rm -f "$TIMER"
+            fi
             systemctl daemon-reload
             systemctl enable sala-szkolen-kontrola.service >/dev/null 2>&1
+            [ -f "$TIMER" ] && systemctl enable --now sala-szkolen-kontrola.timer >/dev/null 2>&1
         else
+            systemctl disable --now sala-szkolen-kontrola.timer 2>/dev/null
             systemctl disable sala-szkolen-kontrola.service 2>/dev/null
-            rm -f "$USLUGA"
+            rm -f "$USLUGA" "$TIMER"
         fi
     fi
 fi
