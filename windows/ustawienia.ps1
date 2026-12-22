@@ -40,8 +40,12 @@ $Ustawienia = @{
 
     # Przeglądarki (Chrome, Edge, Firefox): ciasteczka i dane stron kasowane po zamknięciu
     # przeglądarki i przy logowaniu - kolejna osoba nie wejdzie na konto poprzedniej.
-    # Historia, zakładki i zapisane hasła ZOSTAJĄ.
+    # Historia i zakładki ZOSTAJĄ.
     CzyscCiasteczka     = $true
+
+    # Przeglądarki nie proponują zapisywania haseł, a hasła zapisane wcześniej
+    # są kasowane przy logowaniu (kolejna osoba nie zaloguje się cudzym hasłem).
+    BezZapisywaniaHasel = $true
 
     # Konta, których pulpitu skrypt NIGDY nie rusza (np. konto prowadzącego).
     # Wpisz nazwy kont dokładnie tak, jak w C:\Users\<nazwa>
@@ -67,6 +71,20 @@ $Ustawienia = @{
 
     # Domyślna drukarka "Microsoft Print to PDF" - nic nie wydrukuje się przez pomyłkę na papierze.
     DrukarkaPdf         = $true
+
+    # Ustawienia regionalne przywracane przy logowaniu: tylko polska klawiatura
+    # (Polski programisty), polski format daty i liczb; strefa czasowa ustawiana przy kontroli.
+    UstawieniaRegionalne = $true
+    UkladKlawiatury     = '0415:00010415'                    # Polski (programisty)
+    StrefaCzasowa       = 'Central European Standard Time'   # Warszawa
+
+    # --- Wyłączanie wieczorem ---------------------------------------
+    # O tej godzinie komputer: pobiera nową paczkę (automatyczna aktualizacja), doinstalowuje
+    # brakujące aplikacje, instaluje aktualizacje Windows i się wyłącza.
+    # Gdy ktoś jest zalogowany - dostaje 10 minut ostrzeżenia (anulowanie: Win+R, shutdown /a).
+    # Wyłączony o tej godzinie komputer niczego nie nadrabia rano.  '' = nie wyłączać.
+    GodzinaWylaczenia   = '20:00'
+    AktualizacjeWindows = $true    # instalować aktualizacje Windows przed wyłączeniem
 
     # --- Aplikacje do zainstalowania -------------------------------
     InstalujFirefox     = $true

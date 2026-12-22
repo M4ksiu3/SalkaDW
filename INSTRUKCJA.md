@@ -11,9 +11,18 @@
 5. Włącza ikony **Kosz** i **Ten komputer** i opróżnia Kosz.
 6. Ustawia **tapetę MADKOM** (`wzorzec/tapeta-madkom.jpg`).
 7. Czyści foldery **Pobrane, Dokumenty i Obrazy**. Folderów w OneDrive i na dyskach sieciowych nie rusza.
-8. Kasuje **ciasteczka i dane stron** w Chrome, Edge i Firefox, więc kolejna osoba nie trafi na zalogowane konto poprzedniej. **Historia, zakładki i zapisane hasła zostają**, więc do systemu da się wejść z historii.
+8. Kasuje **ciasteczka, dane stron i zapisane hasła** w Chrome, Edge i Firefox, więc kolejna osoba nie trafi na zalogowane konto poprzedniej. Przeglądarki nie proponują też zapisywania haseł. **Historia i zakładki zostają**, więc do systemu da się wejść z historii.
 9. Wyłącza wygaszacz i gaszenie ekranu. W Windows wyłącza też porady, reklamy, Copilota, widżety, autostart Teams i OneDrive.
 10. Ustawia domyślną drukarkę **Microsoft Print to PDF** (Linux: drukarka PDF, wydruki trafiają do `~/PDF`).
+11. Zostawia **tylko polską klawiaturę** (Polski programisty), więc Alt+Shift nie przełącza już na inny układ. Ustawia polski format daty i liczb, a przy kontroli strefę czasową Warszawa.
+
+**Wieczorem o 20:00** (`GodzinaWylaczenia`; Windows: zadanie „SalaSzkolen - wylaczanie wieczorem”, Linux: timer `sala-szkolen-wylaczanie`):
+
+1. Pobiera nową paczkę, jeśli jest (automatyczna aktualizacja), i doinstalowuje brakujące aplikacje.
+2. Instaluje aktualizacje Windows (Linux: `apt-get upgrade` / `dnf upgrade`). Pomija aktualizacje opcjonalne, np. przejście na nową wersję Windows.
+3. Wyłącza komputer. Gdy ktoś jest zalogowany, wyłączenie nastąpi za 10 minut, z komunikatem na ekranie. Anulowanie w Windows: Win+R, `shutdown /a`; w Linuksie: `sudo shutdown -c`.
+
+Komputer wyłączony o 20:00 niczego nie nadrabia. Gdyby nadrabiał, wyłączyłby się rano zaraz po włączeniu.
 
 **Przy starcie komputera i codziennie o 7:00** (Windows: zadanie systemowe, Linux: usługa i timer systemd):
 
@@ -78,7 +87,7 @@ KontaPominiete = @('Administrator', 'Prowadzacy')
 
 Na Linuksie zrób to samo w `linux/ustawienia.conf`: `KONTA_POMINIETE="root prowadzacy"`.
 
-Tam też ustawisz, czy pliki testowe mają być w folderze, czy luzem (`FolderPlikowTestowych = ''`), czy opróżniać Kosz i które foldery czyścić (`CzyscFoldery`). Każdą nową funkcję wyłączysz przełącznikiem, np. `CzyscCiasteczka`, `BezRozpraszaczy`, `WylaczOneDrive`, `DrukarkaPdf`, `AutoAktualizacja`.
+Tam też ustawisz, czy pliki testowe mają być w folderze, czy luzem (`FolderPlikowTestowych = ''`), czy opróżniać Kosz i które foldery czyścić (`CzyscFoldery`). Każdą nową funkcję wyłączysz przełącznikiem, np. `CzyscCiasteczka`, `BezRozpraszaczy`, `WylaczOneDrive`, `DrukarkaPdf`, `AutoAktualizacja`, `BezZapisywaniaHasel`, `UstawieniaRegionalne`. Wyłączanie wieczorem wyłączysz, wpisując `GodzinaWylaczenia = ''` (Linux: `GODZINA_WYLACZENIA=""`).
 
 ### Własne ustawienia, których nie nadpisze aktualizacja
 
@@ -115,7 +124,7 @@ bash zbuduj-paczke.sh https://raw.githubusercontent.com/M4ksiu3/SalkaDW/main/dis
 git add -A && git commit -m "Aktualizacja paczki" && git push
 ```
 
-Komputery w sali pobiorą nową paczkę same: przy najbliższym starcie albo o 7:00 (automatyczna aktualizacja). `zbuduj-paczke.sh` zapisuje w `dist/wersja.txt` skrót zawartości paczki. Komputer aktualizuje się tylko wtedy, gdy paczka naprawdę się zmieniła, a nie po każdej zmianie README.
+Komputery w sali pobiorą nową paczkę same: przy najbliższym starcie, o 7:00 albo o 20:00 przed wyłączeniem (automatyczna aktualizacja). `zbuduj-paczke.sh` zapisuje w `dist/wersja.txt` skrót zawartości paczki. Komputer aktualizuje się tylko wtedy, gdy paczka naprawdę się zmieniła, a nie po każdej zmianie README.
 
 ### Sposób A: jedno polecenie przez sieć (zalecany)
 
@@ -173,6 +182,7 @@ Ustawienia przeglądarek widać pod adresem `chrome://policy` (Edge: `edge://pol
 |---|---|---|
 | Sprzątanie pulpitu | **Menedżer zadań → Aplikacje autostartu → „Sprzątanie pulpitu” → Wyłącz** (wpis może się nazywać „Windows PowerShell”) | Ustawienia → Sesja i uruchamianie (XFCE) / Aplikacje startowe → odznacz „Sprzątanie pulpitu” |
 | Kontrola aplikacji i aktualizacja (przy starcie i o 7:00) | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Wyłącz | `sudo systemctl disable sala-szkolen-kontrola sala-szkolen-kontrola.timer` |
+| Wyłączanie wieczorem | Harmonogram zadań → „SalaSzkolen - wylaczanie wieczorem” → Wyłącz | `sudo systemctl disable --now sala-szkolen-wylaczanie.timer` |
 | Sama automatyczna aktualizacja | `AutoAktualizacja = $false` | `AUTO_AKTUALIZACJA=0` |
 | Aktualizacja od razu, bez czekania | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Uruchom | `sudo systemctl start sala-szkolen-kontrola` |
 
@@ -183,6 +193,10 @@ Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administrat
 **Na pulpicie ma zostać jakiś plik (np. skrót do strony EZD).** Dopisz jego nazwę w ustawieniach: Windows `ZachowajNaPulpicie = @('EZD RP.url')`, Linux `ZACHOWAJ_NA_PULPICIE="ezd-rp.desktop"`.
 
 **Uczestnicy mają zapisywać pliki między dniami szkolenia.** Ustaw `CzyscFoldery = @()` (Linux: `CZYSC_FOLDERY=""`). Pulpit dalej będzie czyszczony.
+
+**Zajęcia trwają po 20:00.** Ustaw późniejszą `GodzinaWylaczenia` albo anuluj wyłączenie: Win+R, `shutdown /a`.
+
+**Uczestnicy mają mieć angielską klawiaturę.** Ustaw `UkladKlawiatury = '0409:00000409'` (Linux: `UKLAD_KLAWIATURY="us"`) albo `UstawieniaRegionalne = $false`.
 
 **Przeglądarka ma pamiętać zalogowanie.** Ustaw `CzyscCiasteczka = $false` (Linux: `CZYSC_CIASTECZKA=0`). Przy następnej kontroli zasady przeglądarek zostaną usunięte.
 

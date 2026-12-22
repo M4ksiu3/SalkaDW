@@ -11,9 +11,10 @@
 #  5. Opróżnia Kosz (jeśli tak ustawiono).
 #  6. Ustawia tapetę MADKOM (jeśli tak ustawiono).
 #  7. Czyści foldery Pobrane, Dokumenty, Obrazy (lista w ustawieniach).
-#  8. Kasuje ciasteczka i dane stron w Chrome, Edge i Firefox (historia zostaje).
+#  8. Kasuje ciasteczka, dane stron i zapisane hasła w Chrome, Edge i Firefox (historia zostaje).
 #  9. Wyłącza wygaszacz ekranu, porady i reklamy Windows, autostart Teams i OneDrive.
 # 10. Ustawia domyślną drukarkę "Microsoft Print to PDF".
+# 11. Przywraca polską klawiaturę i polski format daty i liczb.
 #
 #  Wyłączenie: Menedżer zadań > Aplikacje autostartu > "Sprzątanie pulpitu" > Wyłącz
 # =====================================================================
@@ -305,10 +306,20 @@ foreach ($nazwa in @($Ustawienia.CzyscFoldery)) {
     }
 }
 
-# --- 8. Ciasteczka przeglądarek ----------------------------------------------
-# Kasujemy ciasteczka i dane stron (zalogowania). Historia, zakładki i hasła zostają.
+# --- 8. Ciasteczka i zapisane hasła w przeglądarkach ----------------------------
+# Ciasteczka i dane stron (zalogowania) oraz zapisane hasła. Historia i zakładki zostają.
 # Działającej przeglądarki nie ruszamy - jej ciasteczka skasuje zasada przy zamknięciu.
+$CoChrome = @(); $CoFirefox = @()
 if ($Ustawienia.CzyscCiasteczka) {
+    $CoChrome  += 'Network\Cookies', 'Network\Cookies-journal', 'Cookies', 'Cookies-journal', 'Local Storage', 'Session Storage', 'IndexedDB'
+    $CoFirefox += 'cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm', 'webappsstore.sqlite', 'webappsstore.sqlite-wal',
+                  'webappsstore.sqlite-shm', 'sessionstore.jsonlz4', 'sessionstore-backups', 'storage\default'
+}
+if ($Ustawienia.BezZapisywaniaHasel) {
+    $CoChrome  += 'Login Data', 'Login Data-journal', 'Login Data For Account', 'Login Data For Account-journal'
+    $CoFirefox += 'logins.json', 'logins-backup.json'
+}
+if ($CoChrome.Count -or $CoFirefox.Count) {
     $Sesja = (Get-Process -Id $PID).SessionId
     function Dziala([string]$proces) {
         [bool](Get-Process -Name $proces -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $Sesja })
@@ -331,26 +342,21 @@ if ($Ustawienia.CzyscCiasteczka) {
     foreach ($przegladarka in $Chromowe.Keys) {
         $dane, $proces = $Chromowe[$przegladarka]
         if (-not (Test-Path -LiteralPath $dane)) { continue }
-        if (Dziala $proces) { Zapisz "$($przegladarka) działa - ciasteczek nie ruszam."; continue }
+        if (Dziala $proces) { Zapisz "$($przegladarka) działa - ciasteczek i haseł nie ruszam."; continue }
         $ile = 0
         Get-ChildItem -LiteralPath $dane -Directory -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' } | ForEach-Object {
-                $ile += Usun-Dane $przegladarka $_.FullName @('Network\Cookies', 'Network\Cookies-journal', 'Cookies', 'Cookies-journal',
-                                                             'Local Storage', 'Session Storage', 'IndexedDB')
-            }
-        if ($ile) { Zapisz "$($przegladarka): usunięto ciasteczka i dane stron." }
+            Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' } |
+            ForEach-Object { $ile += Usun-Dane $przegladarka $_.FullName $CoChrome }
+        if ($ile) { Zapisz "$($przegladarka): usunięto ciasteczka / zapisane hasła ($ile)." }
     }
     $ProfileFirefox = Join-Path $env:APPDATA 'Mozilla\Firefox\Profiles'
-    if (Test-Path -LiteralPath $ProfileFirefox) {
-        if (Dziala 'firefox') { Zapisz 'Firefox działa - ciasteczek nie ruszam.' }
+    if ($CoFirefox.Count -and (Test-Path -LiteralPath $ProfileFirefox)) {
+        if (Dziala 'firefox') { Zapisz 'Firefox działa - ciasteczek i haseł nie ruszam.' }
         else {
             $ile = 0
-            Get-ChildItem -LiteralPath $ProfileFirefox -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
-                $ile += Usun-Dane 'Firefox' $_.FullName @('cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm',
-                                                         'webappsstore.sqlite', 'webappsstore.sqlite-wal', 'webappsstore.sqlite-shm',
-                                                         'sessionstore.jsonlz4', 'sessionstore-backups', 'storage\default')
-            }
-            if ($ile) { Zapisz 'Firefox: usunięto ciasteczka i dane stron.' }
+            Get-ChildItem -LiteralPath $ProfileFirefox -Directory -Force -ErrorAction SilentlyContinue |
+                ForEach-Object { $ile += Usun-Dane 'Firefox' $_.FullName $CoFirefox }
+            if ($ile) { Zapisz "Firefox: usunięto ciasteczka / zapisane hasła ($ile)." }
         }
     }
 }
@@ -403,6 +409,27 @@ if ($Ustawienia.DrukarkaPdf) {
             Zapisz "Domyślna drukarka: $($Drukarka.Name)"
         }
     } catch { Zapisz "Drukarka PDF: $($_.Exception.Message)" }
+}
+
+# --- 11. Ustawienia regionalne: polska klawiatura, format daty i liczb ---------
+if ($Ustawienia.UstawieniaRegionalne) {
+    try {
+        if ((Get-Culture).Name -ne 'pl-PL') { Set-Culture -CultureInfo 'pl-PL'; Zapisz 'Format daty i liczb: polski.' }
+        if ((Get-WinHomeLocation).GeoId -ne 191) { Set-WinHomeLocation -GeoId 191 }   # 191 = Polska
+        # Tylko jedna klawiatura: Polski (programisty). Znika przełączanie Alt+Shift
+        # na angielską albo na "Polski (214)" z literami w innych miejscach.
+        $Uklad = if ($Ustawienia.UkladKlawiatury) { $Ustawienia.UkladKlawiatury } else { '0415:00010415' }
+        $Jezyki = Get-WinUserLanguageList
+        $Dobrze = $Jezyki.Count -eq 1 -and $Jezyki[0].LanguageTag -eq 'pl-PL' -and
+                  $Jezyki[0].InputMethodTips.Count -eq 1 -and $Jezyki[0].InputMethodTips[0] -eq $Uklad
+        if (-not $Dobrze) {
+            $Nowe = New-WinUserLanguageList -Language 'pl-PL'
+            $Nowe[0].InputMethodTips.Clear()
+            $Nowe[0].InputMethodTips.Add($Uklad)
+            Set-WinUserLanguageList -LanguageList $Nowe -Force
+            Zapisz "Klawiatura: tylko polska ($Uklad)."
+        }
+    } catch { Zapisz "Ustawienia regionalne: $($_.Exception.Message)" }
 }
 
 # --- Odświeżenie pulpitu -------------------------------------------------

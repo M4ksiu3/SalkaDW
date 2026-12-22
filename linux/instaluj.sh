@@ -6,7 +6,9 @@
 #  sudo bash instaluj.sh              pełna instalacja
 #  sudo bash instaluj.sh --kontrola   tylko doinstalowanie brakujących aplikacji
 #                                     (uruchamia to usługa przy starcie)
-#  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie, usługę startową i ustawione zasady
+#  sudo bash instaluj.sh --wylacz     kontrola + aktualizacje systemu + wyłączenie komputera
+#                                     (uruchamia to timer sala-szkolen-wylaczanie wieczorem)
+#  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie, usługi i ustawione zasady
 #
 #  Usługa sala-szkolen-kontrola (przy starcie i codziennie, timer) uruchamia --kontrola:
 #  najpierw sprawdza, czy pod ADRES_AKTUALIZACJI jest nowa paczka (automatyczna
@@ -21,6 +23,8 @@ DOCELOWY=/opt/sala-szkolen
 AUTOSTART=/etc/xdg/autostart/sala-szkolen-sprzatanie.desktop
 USLUGA=/etc/systemd/system/sala-szkolen-kontrola.service
 TIMER=/etc/systemd/system/sala-szkolen-kontrola.timer
+USLUGA_WYLACZANIA=/etc/systemd/system/sala-szkolen-wylaczanie.service
+TIMER_WYLACZANIA=/etc/systemd/system/sala-szkolen-wylaczanie.timer
 POLITYKI_CHROMOWE=(/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/opt/edge/policies/managed)
 PLIK_POLITYK=sala-szkolen.json
 APT_BEZ_RESTARTU=/etc/apt/apt.conf.d/52sala-szkolen
@@ -32,8 +36,10 @@ FOLDER_SKRYPTU="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FOLDER_PACZKI="$(dirname "$FOLDER_SKRYPTU")"
 
 TRYB=pelny
+WYLACZ=0
 case "${1:-}" in
     --kontrola)   TRYB=kontrola ;;
+    --wylacz)     TRYB=kontrola; WYLACZ=1 ;;
     --odinstaluj) TRYB=odinstaluj ;;
     "") ;;
     *) echo "Nieznany parametr: $1"; exit 1 ;;
@@ -59,6 +65,7 @@ polityki_przegladarek() {   # $1 = 1 ustaw wg ustawień, 0 usuń
         # ciasteczka tylko na czas pracy przeglądarki, start od nowej karty, bez pracy w tle
         [ "${CZYSC_CIASTECZKA:-0}" = 1 ] && wpisy+=('"DefaultCookiesSetting": 4' '"RestoreOnStartup": 5' '"BackgroundModeEnabled": false')
         [ "${BEZ_ROZPRASZACZY:-0}" = 1 ] && wpisy+=('"DefaultBrowserSettingEnabled": false' '"PromotionalTabsEnabled": false' '"HideFirstRunExperience": true')
+        [ "${BEZ_ZAPISYWANIA_HASEL:-0}" = 1 ] && wpisy+=('"PasswordManagerEnabled": false')
     fi
     for k in "${POLITYKI_CHROMOWE[@]}"; do
         if [ ${#wpisy[@]} -gt 0 ]; then
@@ -86,10 +93,10 @@ polityki_firefox() {   # $1 = 1 ustaw wg ustawień, 0 przywróć oryginał
         return 0
     fi
     for plik in "${cele[@]}"; do
-        python3 -I - "$plik" "$1" "${CZYSC_CIASTECZKA:-0}" "${BEZ_ROZPRASZACZY:-0}" <<'PY' || BLEDY+=("Firefox - zasady w $plik")
+        python3 -I - "$plik" "$1" "${CZYSC_CIASTECZKA:-0}" "${BEZ_ROZPRASZACZY:-0}" "${BEZ_ZAPISYWANIA_HASEL:-0}" <<'PY' || BLEDY+=("Firefox - zasady w $plik")
 import json, os, sys
 plik, ustaw = sys.argv[1], sys.argv[2] == '1'
-ciasteczka, rozpraszacze = sys.argv[3] == '1', sys.argv[4] == '1'
+ciasteczka, rozpraszacze, bez_hasel = sys.argv[3] == '1', sys.argv[4] == '1', sys.argv[5] == '1'
 kopia = plik + '.sala-szkolen-kopia'
 if not os.path.exists(kopia):
     if not ustaw:
@@ -103,6 +110,8 @@ if ustaw and ciasteczka:
     dodatki['SanitizeOnShutdown'] = {'Cookies': True, 'Sessions': True}
 if ustaw and rozpraszacze:
     dodatki.update({'DontCheckDefaultBrowser': True, 'OverrideFirstRunPage': '', 'OverridePostUpdatePage': ''})
+if ustaw and bez_hasel:
+    dodatki.update({'PasswordManagerEnabled': False, 'OfferToSaveLogins': False})
 if not dodatki:
     if oryginal:
         open(plik, 'w', encoding='utf-8').write(oryginal)
@@ -135,9 +144,9 @@ usypianie() {   # $1 = 1 zablokuj usypianie, 0 przywróć (tylko jeśli my bloko
 
 # =====================================================================
 if [ "$TRYB" = odinstaluj ]; then
-    systemctl disable --now sala-szkolen-kontrola.timer 2>/dev/null
+    systemctl disable --now sala-szkolen-kontrola.timer sala-szkolen-wylaczanie.timer 2>/dev/null
     systemctl disable --now sala-szkolen-kontrola.service 2>/dev/null
-    rm -f "$AUTOSTART" "$USLUGA" "$TIMER" "$APT_BEZ_RESTARTU"
+    rm -f "$AUTOSTART" "$USLUGA" "$TIMER" "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA" "$APT_BEZ_RESTARTU"
     systemctl daemon-reload 2>/dev/null
     polityki_przegladarek 0
     polityki_firefox 0
@@ -179,7 +188,31 @@ fi
 
 # shellcheck source=ustawienia.conf
 . "$DOCELOWY/ustawienia.conf"
-[ "$TRYB" = kontrola ] && [ "$KONTROLA_PRZY_STARCIE" != 1 ] && exit 0
+[ "$TRYB" = kontrola ] && [ "$WYLACZ" != 1 ] && [ "$KONTROLA_PRZY_STARCIE" != 1 ] && exit 0
+
+if command -v apt-get >/dev/null 2>&1; then MP=apt
+elif command -v dnf >/dev/null 2>&1; then MP=dnf
+else MP=""; BLEDY+=("Nieznany menedżer pakietów - zainstaluj przeglądarki ręcznie."); fi
+
+# --- Wieczorem: aktualizacje systemu i wyłączenie (tylko --wylacz) --------------
+wylacz_komputer() {
+    if [ "${AKTUALIZACJE_SYSTEMU:-0}" = 1 ]; then
+        napisz "Aktualizacje systemu..."
+        if [ "$MP" = apt ]; then
+            apt-get update -qq && apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade \
+                && napisz "Aktualizacje systemu: zainstalowane." || napisz "Aktualizacje systemu: BŁĄD."
+        elif [ "$MP" = dnf ]; then
+            dnf -y -q upgrade && napisz "Aktualizacje systemu: zainstalowane." || napisz "Aktualizacje systemu: BŁĄD."
+        fi
+    fi
+    if [ -n "$(who 2>/dev/null)" ]; then
+        napisz "Ktoś jest zalogowany - wyłączam za 10 minut."
+        shutdown -h +10 "Sala szkoleniowa: komputer wyłączy się za 10 minut. Anulowanie: sudo shutdown -c" 2>&1
+    else
+        napisz "Wyłączam komputer za minutę."
+        shutdown -h +1 2>&1
+    fi
+}
 
 # =====================================================================
 #  Automatyczna aktualizacja (tylko --kontrola)
@@ -218,16 +251,15 @@ sprawdz_aktualizacje() {   # kod 0 = zainstalowano nową paczkę
 }
 if [ "$TRYB" = kontrola ] && [ "${AUTO_AKTUALIZACJA:-0}" = 1 ]; then
     # nowa paczka zainstalowała się w całości (z brakującymi aplikacjami) - kontrola zrobiona
-    sprawdz_aktualizacje && exit 0
+    if sprawdz_aktualizacje; then
+        [ "$WYLACZ" = 1 ] && wylacz_komputer
+        exit 0
+    fi
 fi
 
 # =====================================================================
 #  2. Aplikacje
 # =====================================================================
-if command -v apt-get >/dev/null 2>&1; then MP=apt
-elif command -v dnf >/dev/null 2>&1; then MP=dnf
-else MP=""; BLEDY+=("Nieznany menedżer pakietów - zainstaluj przeglądarki ręcznie."); fi
-
 ARCH="$(uname -m)"
 
 # --- Madkom Sygnatura (z paczki, bez internetu) -------------------------
@@ -380,6 +412,18 @@ polityki_przegladarek 1
 polityki_firefox 1
 usypianie "${BEZ_USYPIANIA:-0}"
 
+# Strefa czasowa i domyślny układ klawiatury systemu (ekran logowania, nowe konta)
+if [ "${USTAWIENIA_REGIONALNE:-0}" = 1 ]; then
+    if [ -n "${STREFA_CZASOWA:-}" ] && command -v timedatectl >/dev/null 2>&1 \
+       && [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$STREFA_CZASOWA" ]; then
+        timedatectl set-timezone "$STREFA_CZASOWA" 2>/dev/null && napisz "Strefa czasowa: $STREFA_CZASOWA"
+    fi
+    if command -v localectl >/dev/null 2>&1 \
+       && ! localectl status 2>/dev/null | grep -q "X11 Layout: ${UKLAD_KLAWIATURY:-pl}$"; then
+        localectl set-x11-keymap "${UKLAD_KLAWIATURY:-pl}" 2>/dev/null && napisz "Układ klawiatury systemu: ${UKLAD_KLAWIATURY:-pl}"
+    fi
+fi
+
 if [ "$MP" = apt ] && [ "${BEZ_RESTARTOW:-0}" = 1 ]; then
     mkdir -p "$(dirname "$APT_BEZ_RESTARTU")"
     printf '%s\n' '// SalaSzkolen: bez automatycznego restartu po aktualizacjach' \
@@ -461,6 +505,40 @@ EOF
             systemctl disable sala-szkolen-kontrola.service 2>/dev/null
             rm -f "$USLUGA" "$TIMER"
         fi
+
+        if [ -n "${GODZINA_WYLACZENIA:-}" ]; then
+            napisz "Tworzę timer sala-szkolen-wylaczanie (codziennie o $GODZINA_WYLACZENIA: aktualizacje i wyłączenie)"
+            cat > "$USLUGA_WYLACZANIA" <<EOF
+[Unit]
+Description=SalaSzkolen - aktualizacje i wyłączenie komputera wieczorem
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $DOCELOWY/instaluj.sh --wylacz
+TimeoutStartSec=4h
+EOF
+            # Persistent=false - komputer włączony rano nie nadrabia wyłączenia
+            cat > "$TIMER_WYLACZANIA" <<EOF
+[Unit]
+Description=SalaSzkolen - wyłączanie wieczorem
+
+[Timer]
+OnCalendar=*-*-* ${GODZINA_WYLACZENIA}:00
+Persistent=false
+Unit=sala-szkolen-wylaczanie.service
+
+[Install]
+WantedBy=timers.target
+EOF
+            systemctl daemon-reload
+            systemctl enable --now sala-szkolen-wylaczanie.timer >/dev/null 2>&1
+        else
+            systemctl disable --now sala-szkolen-wylaczanie.timer 2>/dev/null
+            rm -f "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA"
+            systemctl daemon-reload
+        fi
     fi
 fi
 
@@ -476,5 +554,6 @@ if [ "$TRYB" = pelny ]; then
     napisz "Pulpit zostanie wyczyszczony przy następnym logowaniu (oprócz kont: $KONTA_POMINIETE)."
     napisz "NASK Desk i QuickScan działają tylko w Windows - na Linuksie pominięte."
 fi
+[ "$WYLACZ" = 1 ] && wylacz_komputer
 [ ${#BLEDY[@]} -gt 0 ] && exit 2
 exit 0

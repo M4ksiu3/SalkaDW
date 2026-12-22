@@ -9,7 +9,9 @@
 #  Zwykle uruchamiane przez instaluj.cmd, które najpierw kopiuje pliki
 #  do C:\Program Files\SalaSzkolen (robocopy), a potem woła ten skrypt z -PoKopiowaniu.
 #
-#  instaluj.ps1 -Odinstaluj  usuwa sprzątanie, zadanie startowe i ustawione zasady
+#  instaluj.ps1 -Wylacz      kontrola jak wyżej + aktualizacje Windows + wyłączenie komputera
+#                            (to uruchamia zadanie "SalaSzkolen - wylaczanie wieczorem")
+#  instaluj.ps1 -Odinstaluj  usuwa sprzątanie, zadania i ustawione zasady
 #                            (aplikacje i pliki na pulpitach zostają)
 #
 #  Zadanie "SalaSzkolen - kontrola aplikacji" (przy starcie i codziennie) uruchamia -Kontrola:
@@ -20,8 +22,10 @@ param(
     [switch]$Kontrola,
     [switch]$Aktualizuj,
     [switch]$Odinstaluj,
-    [switch]$PoKopiowaniu   # pliki skopiował już instaluj.cmd (robocopy) - nie kopiujemy ich PowerShellem
+    [switch]$PoKopiowaniu,  # pliki skopiował już instaluj.cmd (robocopy) - nie kopiujemy ich PowerShellem
+    [switch]$Wylacz         # wieczorem: kontrola, aktualizacje Windows, wyłączenie komputera
 )
+if ($Wylacz) { $Kontrola = [switch]$true }
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # bez paska postępu pobieranie jest wielokrotnie szybsze
@@ -31,6 +35,7 @@ $Docelowy     = Join-Path $env:ProgramFiles 'SalaSzkolen'
 $StaryDocelowy = Join-Path $env:ProgramData 'SalaSzkolen'   # tu instalowały się wersje do 2026-12-21 (5)
 $Logi         = Join-Path $Docelowy 'logi'
 $NazwaZadania = 'SalaSzkolen - kontrola aplikacji'
+$NazwaWylaczania = 'SalaSzkolen - wylaczanie wieczorem'
 $SkrotAutostartu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp\Sprzątanie pulpitu.lnk'
 
 # Skąd uruchomiono skrypt: paczka (pendrive / pobrany zip) albo już zainstalowana kopia
@@ -48,7 +53,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (8)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (9)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -79,6 +84,11 @@ function Lista-Zasad {
         @('CzyscCiasteczka', $edge, 'StartupBoostEnabled', 0),
         @('CzyscCiasteczka', "$firefox\SanitizeOnShutdown", 'Cookies', 1),
         @('CzyscCiasteczka', "$firefox\SanitizeOnShutdown", 'Sessions', 1),
+        # Bez zapisywania haseł (zapisane wcześniej kasuje sprzątanie przy logowaniu)
+        @('BezZapisywaniaHasel', $chrome, 'PasswordManagerEnabled', 0),
+        @('BezZapisywaniaHasel', $edge, 'PasswordManagerEnabled', 0),
+        @('BezZapisywaniaHasel', $firefox, 'PasswordManagerEnabled', 0),
+        @('BezZapisywaniaHasel', $firefox, 'OfferToSaveLogins', 0),
         # Windows Update: bez restartu w godzinach szkolenia i przy zalogowanym użytkowniku
         @('BezRestartow', $wu, 'SetActiveHours', 1),
         @('BezRestartow', $wu, 'ActiveHoursStart', [int]$Ustawienia.GodzinyPracyOd),
@@ -138,6 +148,7 @@ if ($Odinstaluj) {
     Napisz 'Usuwam sprzątanie pulpitu i zadanie startowe...' 'Cyan'
     Remove-Item -LiteralPath $SkrotAutostartu -Force -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $NazwaWylaczania -Confirm:$false -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -ErrorAction SilentlyContinue
     Ustaw-Zasady -UsunWszystkie
     Remove-ItemProperty -LiteralPath $KluczSkojarzen -Name 'DefaultAssociationsConfiguration' -ErrorAction SilentlyContinue
@@ -272,9 +283,9 @@ if (-not $Kontrola -and (Test-Path -LiteralPath $StaryDocelowy)) {
 New-Item -ItemType Directory -Force -Path $Logi | Out-Null
 . (Join-Path $Docelowy 'ustawienia.ps1')
 
-if ($Kontrola -and -not $Ustawienia.KontrolaPrzyStarcie) { exit 0 }
+if ($Kontrola -and -not $Wylacz -and -not $Ustawienia.KontrolaPrzyStarcie) { exit 0 }
 
-$NazwaLogu = if ($Kontrola) { 'kontrola' } else { 'instalacja' }
+$NazwaLogu = if ($Wylacz) { 'wylaczanie' } elseif ($Kontrola) { 'kontrola' } else { 'instalacja' }
 Start-Transcript -Path (Join-Path $Logi "$NazwaLogu-$(Get-Date -Format 'yyyyMMdd-HHmmss').log") | Out-Null
 # Stare logi (powyżej 30) kasujemy
 Get-ChildItem $Logi -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -409,9 +420,45 @@ function Sprawdz-Aktualizacje {
     }
 }
 
+# --- Wieczorem: aktualizacje Windows i wyłączenie (tylko -Wylacz) ---------------
+function Aktualizuj-Windows {
+    Napisz 'Windows Update: szukam aktualizacji...' 'Cyan'
+    try {
+        $sesja = New-Object -ComObject Microsoft.Update.Session
+        $sesja.ClientApplicationID = 'SalaSzkolen'
+        $wynik = $sesja.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+        $lista = New-Object -ComObject Microsoft.Update.UpdateColl
+        foreach ($u in $wynik.Updates) {
+            if ($u.BrowseOnly) { continue }   # opcjonalne (np. nowa wersja Windows) pomijamy
+            if (-not $u.EulaAccepted) { $u.AcceptEula() }
+            [void]$lista.Add($u)
+        }
+        if ($lista.Count -eq 0) { Napisz 'Windows Update: brak nowych aktualizacji.' 'Green'; return }
+        Napisz "Windows Update: $($lista.Count) aktualizacji - pobieram i instaluję" 'Cyan'
+        foreach ($u in $lista) { Napisz "  $($u.Title)" }
+        $pobieranie = $sesja.CreateUpdateDownloader(); $pobieranie.Updates = $lista
+        [void]$pobieranie.Download()
+        $instalacja = $sesja.CreateUpdateInstaller(); $instalacja.Updates = $lista
+        $w = $instalacja.Install()
+        # ResultCode: 2 = udane, 3 = udane z błędami, 4 = nieudane
+        Napisz "Windows Update: zakończono (wynik $($w.ResultCode), dokończy się przy wyłączaniu: $($w.RebootRequired))" 'Green'
+    } catch {
+        Napisz "Windows Update: BŁĄD - $($_.Exception.Message)" 'Yellow'
+    }
+}
+function Wylacz-Komputer {
+    if ($Ustawienia.AktualizacjeWindows) { Aktualizuj-Windows }
+    $ktos = (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
+    $sekundy = if ($ktos) { 600 } else { 60 }
+    Napisz "Wyłączam komputer za $($sekundy / 60) min$(if ($ktos) { " (zalogowany: $ktos)" })" 'Cyan'
+    Uruchom-Program 'shutdown.exe' @('/s', '/t', "$sekundy", '/d', 'p:0:0',
+        '/c', 'Sala szkoleniowa: komputer wyłączy się za 10 minut. Aby anulować: Win+R, wpisz shutdown /a i Enter.') | Out-Null
+}
+
 if ($Kontrola -and $Ustawienia.AutoAktualizacja) {
     if (Sprawdz-Aktualizacje) {
         # Nowa paczka zainstalowała się w całości (z brakującymi aplikacjami) - kontrola zrobiona
+        if ($Wylacz) { Wylacz-Komputer }
         Stop-Transcript | Out-Null
         exit 0
     }
@@ -629,6 +676,15 @@ try {
     Napisz 'Zasady przeglądarek i Windows: ustawione.'
 } catch { $Bledy.Add("Zasady (rejestr) - $($_.Exception.Message)") }
 
+if ($Ustawienia.UstawieniaRegionalne -and $Ustawienia.StrefaCzasowa) {
+    try {
+        if ((Get-TimeZone).Id -ne $Ustawienia.StrefaCzasowa) {
+            Set-TimeZone -Id $Ustawienia.StrefaCzasowa
+            Napisz "Strefa czasowa: $($Ustawienia.StrefaCzasowa)" 'Cyan'
+        }
+    } catch { $Bledy.Add("Strefa czasowa - $($_.Exception.Message)") }
+}
+
 if ($Ustawienia.BezUsypiania) {
     # Zasilanie z sieci: ekran nie gaśnie, komputer nie usypia (na baterii bez zmian)
     foreach ($co in 'monitor-timeout-ac', 'standby-timeout-ac', 'hibernate-timeout-ac') {
@@ -726,6 +782,21 @@ if (-not $Kontrola) {
     } else {
         Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     }
+
+    if ($Ustawienia.GodzinaWylaczenia) {
+        Napisz "Tworzę zadanie '$NazwaWylaczania' (codziennie o $($Ustawienia.GodzinaWylaczenia): aktualizacje i wyłączenie)" 'Cyan'
+        $akcja = New-ScheduledTaskAction -Execute 'powershell.exe' `
+                 -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Docelowy\instaluj.ps1`" -Wylacz"
+        $wyzwalacz = New-ScheduledTaskTrigger -Daily -At $Ustawienia.GodzinaWylaczenia
+        $konto = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        # Bez "uruchom jak najszybciej po pominięciu" - komputer włączony rano nie może się wyłączyć
+        $opcje = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                 -ExecutionTimeLimit (New-TimeSpan -Hours 4)
+        Register-ScheduledTask -TaskName $NazwaWylaczania -Action $akcja -Trigger $wyzwalacz -Principal $konto -Settings $opcje -Force `
+            -Description 'Sala szkoleniowa: wieczorem pobiera nową paczkę, instaluje aktualizacje Windows i wyłącza komputer.' | Out-Null
+    } else {
+        Unregister-ScheduledTask -TaskName $NazwaWylaczania -Confirm:$false -ErrorAction SilentlyContinue
+    }
 }
 
 # =====================================================================
@@ -743,5 +814,6 @@ if (-not $Kontrola) {
     Napisz 'Pulpit zostanie wyczyszczony przy następnym logowaniu każdego konta' 'Cyan'
     Napisz "(oprócz kont: $($Ustawienia.KontaPominiete -join ', ')). Logi: $Logi" 'Cyan'
 }
+if ($Wylacz) { Wylacz-Komputer }
 Stop-Transcript | Out-Null
 if ($Bledy.Count -gt 0) { exit 2 }

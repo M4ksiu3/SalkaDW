@@ -5,8 +5,8 @@
 #  (/etc/xdg/autostart/sala-szkolen-sprzatanie.desktop).
 #
 #  Pulpit (pliki użytkowników, pliki testowe, skróty, ikony, tapeta), Kosz,
-#  foldery Pobrane/Dokumenty/Obrazy, ciasteczka przeglądarek, wygaszanie ekranu,
-#  domyślne programy (LibreOffice) i domyślna drukarka PDF.
+#  foldery Pobrane/Dokumenty/Obrazy, ciasteczka i zapisane hasła przeglądarek,
+#  wygaszanie ekranu, domyślne programy (LibreOffice), drukarka PDF, polska klawiatura.
 #
 #  Wyłączenie: Ustawienia > Sesja i uruchamianie (XFCE) albo
 #  Aplikacje startowe (GNOME/Cinnamon/MATE) > odznacz "Sprzątanie pulpitu".
@@ -284,8 +284,8 @@ if [ "${TAPETA:-1}" = 1 ] && [ -f "$TAPETA_PLIK" ]; then
     zapisz "Ustawiono tapetę MADKOM."
 fi
 
-# --- 7. Ciasteczka przeglądarek -------------------------------------------
-# Kasujemy ciasteczka i dane stron (zalogowania). Historia, zakładki i hasła zostają.
+# --- 7. Ciasteczka i zapisane hasła w przeglądarkach ------------------------
+# Ciasteczka i dane stron (zalogowania) oraz zapisane hasła. Historia i zakładki zostają.
 # Działającej przeglądarki nie ruszamy - jej ciasteczka skasuje zasada przy zamknięciu.
 dziala() { pgrep -u "$UZYTKOWNIK" -x "$1" >/dev/null 2>&1; }
 usun_dane() {   # $1 = folder profilu, dalej: co usunąć
@@ -297,27 +297,36 @@ usun_dane() {   # $1 = folder profilu, dalej: co usunąć
     done
     return 0
 }
+CO_CHROME=(); CO_FIREFOX=()
 if [ "${CZYSC_CIASTECZKA:-0}" = 1 ]; then
-    KONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+    CO_CHROME+=(Cookies Cookies-journal Network/Cookies Network/Cookies-journal "Local Storage" "Session Storage" IndexedDB)
+    CO_FIREFOX+=(cookies.sqlite cookies.sqlite-wal cookies.sqlite-shm webappsstore.sqlite webappsstore.sqlite-wal
+                 webappsstore.sqlite-shm sessionstore.jsonlz4 sessionstore-backups storage/default)
+fi
+if [ "${BEZ_ZAPISYWANIA_HASEL:-0}" = 1 ]; then
+    CO_CHROME+=("Login Data" "Login Data-journal" "Login Data For Account" "Login Data For Account-journal")
+    CO_FIREFOX+=(logins.json logins-backup.json)
+fi
+KONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [ ${#CO_CHROME[@]} -gt 0 ]; then
     for para in google-chrome:chrome chromium:chromium microsoft-edge:msedge; do
         katalog="$KONFIG/${para%%:*}"; proces="${para#*:}"
         [ -d "$katalog" ] || continue
-        if dziala "$proces"; then zapisz "$proces działa - ciasteczek nie ruszam."; continue; fi
+        if dziala "$proces"; then zapisz "$proces działa - ciasteczek i haseł nie ruszam."; continue; fi
         for profil in "$katalog/Default" "$katalog"/Profile\ *; do
             [ -d "$profil" ] || continue
-            usun_dane "$profil" Cookies Cookies-journal Network/Cookies Network/Cookies-journal \
-                "Local Storage" "Session Storage" IndexedDB
+            usun_dane "$profil" "${CO_CHROME[@]}"
         done
     done
+fi
+if [ ${#CO_FIREFOX[@]} -gt 0 ]; then
     if dziala firefox || dziala firefox-esr || dziala firefox-bin; then
-        zapisz "Firefox działa - ciasteczek nie ruszam."
+        zapisz "Firefox działa - ciasteczek i haseł nie ruszam."
     else
         for baza in "$HOME/.mozilla/firefox" "$HOME/snap/firefox/common/.mozilla/firefox" "$KONFIG/mozilla/firefox"; do
             for profil in "$baza"/*/; do
                 [ -f "$profil/prefs.js" ] || [ -f "$profil/times.json" ] || continue
-                usun_dane "$profil" cookies.sqlite cookies.sqlite-wal cookies.sqlite-shm \
-                    webappsstore.sqlite webappsstore.sqlite-wal webappsstore.sqlite-shm \
-                    sessionstore.jsonlz4 sessionstore-backups storage/default
+                usun_dane "$profil" "${CO_FIREFOX[@]}"
             done
         done
     fi
@@ -384,6 +393,36 @@ if [ "${DRUKARKA_PDF:-0}" = 1 ] && command -v lpstat >/dev/null 2>&1 && command 
     if [ -n "$KOLEJKA_PDF" ] && [ "$DOMYSLNA" != "$KOLEJKA_PDF" ]; then
         lpoptions -d "$KOLEJKA_PDF" >/dev/null 2>&1 && zapisz "Domyślna drukarka: $KOLEJKA_PDF"
     fi
+fi
+
+# --- 11. Polska klawiatura -------------------------------------------------
+# Jedyny układ: polski (programisty). Znika przełączanie na inne układy.
+if [ "${USTAWIENIA_REGIONALNE:-0}" = 1 ]; then
+    UKLAD="${UKLAD_KLAWIATURY:-pl}"
+    case "$PULPIT_SRODOWISKO" in
+        *xfce*)
+            if command -v xfconf-query >/dev/null 2>&1; then
+                xk() { xfconf-query -c keyboard-layout -p "$1" -n -t "$2" -s "$3" 2>/dev/null || xfconf-query -c keyboard-layout -p "$1" -s "$3" 2>/dev/null; }
+                xk /Default/XkbDisable bool false
+                xk /Default/XkbLayout string "$UKLAD"
+                xk /Default/XkbVariant string ""
+            fi ;;
+        *cinnamon*) gset org.gnome.libgnomekbd.keyboard layouts "['$UKLAD']" ;;
+        *mate*)     gset org.mate.peripherals-keyboard-xkb.kbd layouts "['$UKLAD']" ;;
+        *kde*|*plasma*)
+            for kw in kwriteconfig6 kwriteconfig5; do
+                command -v "$kw" >/dev/null 2>&1 || continue
+                "$kw" --file kxkbrc --group Layout --key Use true
+                "$kw" --file kxkbrc --group Layout --key LayoutList "$UKLAD"
+                break
+            done ;;
+        *)          gset org.gnome.desktop.input-sources sources "[('xkb', '$UKLAD')]" ;;
+    esac
+    # Bieżąca sesja X11 od razu (Wayland bierze układ z ustawień środowiska)
+    if [ -n "${DISPLAY:-}" ] && [ "${XDG_SESSION_TYPE:-}" != wayland ] && command -v setxkbmap >/dev/null 2>&1; then
+        setxkbmap "$UKLAD" 2>/dev/null
+    fi
+    zapisz "Klawiatura: $UKLAD."
 fi
 
 # Odświeżenie pulpitu XFCE

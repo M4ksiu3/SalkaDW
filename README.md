@@ -4,18 +4,24 @@ Przy każdym logowaniu skrypt czyści pulpit i ustawia tapetę MADKOM. Znikają 
 
 Przy logowaniu skrypt czyści też:
 - foldery **Pobrane, Dokumenty i Obrazy**;
-- **ciasteczka przeglądarek**, więc nikt nie zostaje zalogowany; historia i zapisane hasła zostają.
+- **ciasteczka i zapisane hasła w przeglądarkach**, więc nikt nie zostaje zalogowany ani nie zaloguje się cudzym hasłem; historia zostaje.
 
 Przy logowaniu ustawia też:
 - wyłączony wygaszacz;
 - bez porad i reklam Windows, Copilota, widżetów, Teams i OneDrive;
-- domyślną drukarkę **Microsoft Print to PDF**.
+- domyślną drukarkę **Microsoft Print to PDF**;
+- **tylko polską klawiaturę** (Polski programisty) i polski format daty.
 
 Przy starcie komputera i codziennie o 7:00 skrypt:
 - **sam się aktualizuje** z GitHuba;
 - doinstalowuje brakujące aplikacje: przeglądarki, **LibreOffice**, **Apache OpenOffice**, **Adobe Acrobat Reader**, **7-Zip**, .NET 10 Desktop Runtime, NASK Desk 2.0, QuickScan (EZD RP) i **Madkom Sygnatura** (SIDAS Podpis Elektroniczny, Windows i Linux, instalowany z paczki);
 - pilnuje, żeby Windows Update nie restartował komputera w godzinach szkolenia, a komputer nie usypiał;
 - ustawia domyślne programy: `.odt` otwiera LibreOffice, a PDF Acrobat Reader.
+
+**Wieczorem o 20:00** komputer:
+- pobiera nową paczkę;
+- instaluje aktualizacje Windows (Linux: systemu);
+- **wyłącza się**. Gdy ktoś jeszcze pracuje, dostaje 10 minut ostrzeżenia.
 
 > **Uwaga:** skrypt kasuje wszystko z pulpitu na każdym koncie poza wykluczonymi w ustawieniach (`KontaPominiete`). Nie instaluj go na komputerze z ważnymi plikami na pulpicie.
 
