@@ -15,7 +15,8 @@
 9. Wyłącza wygaszacz i gaszenie ekranu. W Windows wyłącza też porady, reklamy, Copilota, widżety, autostart Teams i OneDrive.
 10. Ustawia domyślną drukarkę **Microsoft Print to PDF** (Linux: drukarka PDF, wydruki trafiają do `~/PDF`).
 11. Zostawia **tylko polską klawiaturę** (Polski programisty), więc Alt+Shift nie przełącza już na inny układ. Ustawia polski format daty i liczb, a przy kontroli strefę czasową Warszawa.
-12. **Co 7 dni** (`CzyszczenieCoDni`) czyści pliki tymczasowe konta i pamięć podręczną przeglądarek, żeby dysk się nie zapychał. Historia, zakładki i ustawienia przeglądarek zostają.
+12. Czyści **ślady po poprzednim uczestniku**: listy ostatnio otwieranych plików w Windows (Szybki dostęp, okna Otwórz/Zapisz, Win+R, wyszukiwanie), Office, LibreOffice, OpenOffice, Acrobacie i Paincie oraz niezapisane karty Notatnika w Windows 11. Linux: ostatnie pliki menedżera plików, LibreOffice, OpenOffice i historia terminala.
+13. **Co 7 dni** (`CzyszczenieCoDni`) czyści pliki tymczasowe konta i pamięć podręczną przeglądarek, żeby dysk się nie zapychał. Historia, zakładki i ustawienia przeglądarek zostają.
 
 **Wieczorem o 20:00** (`GodzinaWylaczenia`; Windows: zadanie „SalaSzkolen - wylaczanie wieczorem”, Linux: timer `sala-szkolen-wylaczanie`):
 
@@ -81,6 +82,18 @@ SalaSzkolen/
     ├── instaluj.sh
     └── sprzatanie.sh
 ```
+
+## Kosz bezpieczeństwa: odzyskiwanie skasowanych plików
+
+Sprzątanie niczego nie kasuje od razu. Pliki z pulpitu, Pobranych, Dokumentów i Obrazów oraz zmienione pliki testowe trafiają do **kosza bezpieczeństwa** i leżą tam 7 dni (`DniWKoszu`). Kosz ma najwyżej 20 GB (`KoszMaksGB`), a najstarsze pliki znikają pierwsze. Gdy uczestnik powie „zapisałem tam swoją pracę”, da się ją odzyskać.
+
+| | Windows | Linux |
+|---|---|---|
+| Gdzie | `C:\SalaSzkolen-kosz` (folder ukryty) | `/var/lib/sala-szkolen/kosz` |
+| Kto widzi zawartość | tylko administrator | tylko root |
+| Jak otworzyć | Eksplorator → wpisz `C:\SalaSzkolen-kosz` w pasku adresu → „Kontynuuj” (konto administratora) | `sudo ls /var/lib/sala-szkolen/kosz` |
+
+Każde logowanie ma osobny folder, np. `2026-12-22 08-15-03 kursant x7k2m9qa`, a w nim `Pulpit`, `Pobrane`, `Dokumenty`... Uczestnik może do kosza tylko wkładać, więc nie podejrzy plików poprzednich osób. Gdy kosz jest niedostępny, sprzątanie kasuje pliki jak wcześniej i zapisuje to w dzienniku.
 
 ## Krok 0: zanim zainstalujesz (ważne)
 

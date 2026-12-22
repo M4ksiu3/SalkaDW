@@ -5,6 +5,7 @@
 #
 #  1. Usuwa z pulpitu pliki i foldery użytkowników (dokumenty, pobrane pliki, nowe
 #     foldery, skróty do dokumentów). Skróty do zainstalowanych programów zostają.
+#     Usuwane pliki trafiają do kosza bezpieczeństwa C:\SalaSzkolen-kosz (tylko dla administratora).
 #  2. Przywraca pliki testowe dokładnie takie jak we wzorcu.
 #  3. Odtwarza skróty: Eksplorator, Firefox, Chrome, Edge.
 #  4. Włącza ikony Kosz i Ten komputer.
@@ -16,6 +17,7 @@
 # 10. Ustawia domyślną drukarkę "Microsoft Print to PDF".
 # 11. Przywraca polską klawiaturę i polski format daty i liczb.
 # 12. Co 7 dni czyści pliki tymczasowe konta i pamięć podręczną przeglądarek.
+# 13. Czyści listy ostatnio używanych plików i niezapisane karty Notatnika.
 #
 #  Wyłączenie: Menedżer zadań > Aplikacje autostartu > "Sprzątanie pulpitu" > Wyłącz
 # =====================================================================
@@ -66,6 +68,34 @@ function Usun-Element($el) {
         Remove-Item -LiteralPath $el.FullName -Force -ErrorAction Stop
     }
 }
+# --- Kosz bezpieczeństwa ---------------------------------------------------
+# Zamiast kasować, przenosimy do C:\SalaSzkolen-kosz\<data> <konto> <losowe>\<skąd>.
+# Uczestnik może tam tylko wkładać - nie widzi zawartości. Gdy się nie da - kasujemy jak dawniej.
+$KoszGlowny = Join-Path $env:SystemDrive 'SalaSzkolen-kosz'
+$KoszSesji  = $null
+function Do-Kosza($el, [string]$skad) {
+    if ($Ustawienia.KoszBezpieczenstwa -and (Test-Path -LiteralPath $KoszGlowny)) {
+        try {
+            if (-not $script:KoszSesji) {
+                $los = -join ((48..57) + (97..122) | Get-Random -Count 8 | ForEach-Object { [char]$_ })
+                $script:KoszSesji = Join-Path $KoszGlowny "$(Get-Date -Format 'yyyy-MM-dd HH-mm-ss') $env:USERNAME $los"
+            }
+            $folder = Join-Path $script:KoszSesji $skad
+            [void][IO.Directory]::CreateDirectory($folder)
+            $cel = Join-Path $folder $el.Name
+            if ($el.PSIsContainer) { [IO.Directory]::Move($el.FullName, $cel) } else { [IO.File]::Move($el.FullName, $cel) }
+            return
+        } catch {
+            Zapisz "Kosz bezpieczeństwa niedostępny ($($_.Exception.Message)) - usuwam: $($el.FullName)"
+        }
+    }
+    Usun-Element $el
+}
+function Skad([string]$sciezka) {   # np. C:\Users\x\Desktop\Pliki testowe -> Pulpit\Pliki testowe
+    if ($sciezka.StartsWith($Pulpit, [StringComparison]::OrdinalIgnoreCase)) { return 'Pulpit' + $sciezka.Substring($Pulpit.Length) }
+    return (Split-Path $sciezka -Leaf)
+}
+
 try {
     Add-Type -Namespace SalaSzkolen -Name Systemowe -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -153,7 +183,7 @@ foreach ($el in Get-ChildItem -LiteralPath $Pulpit -Force -ErrorAction SilentlyC
     if ($Dozwolone.Contains($el.Name)) { continue }
     if ($Ustawienia.ZachowajSkrotyProgramow -ne $false -and (Skrot-Programu $el)) { continue }
     try {
-        Usun-Element $el
+        Do-Kosza $el 'Pulpit'
         Zapisz "Usunięto: $($el.Name)"
     } catch {
         Zapisz "NIE udało się usunąć: $($el.Name) - $($_.Exception.Message)"
@@ -181,7 +211,8 @@ function Synchronizuj([string]$zrodlo, [string]$cel, [bool]$usuwajNadmiarowe) {
             Synchronizuj $el.FullName $docelowy $true
         } elseif (-not (Plik-Taki-Sam $el.FullName $docelowy)) {
             try {
-                if (Test-Path -LiteralPath $docelowy) { Remove-Item -LiteralPath $docelowy -Recurse -Force -ErrorAction Stop }
+                # zmieniony plik testowy (np. praca uczestnika) - do kosza bezpieczeństwa
+                if (Test-Path -LiteralPath $docelowy) { Do-Kosza (Get-Item -LiteralPath $docelowy -Force) (Skad $cel) }
                 Copy-Item -LiteralPath $el.FullName -Destination $docelowy -Force -ErrorAction Stop
                 (Get-Item -LiteralPath $docelowy -Force).IsReadOnly = $false
                 Zapisz "Przywrócono: $docelowy"
@@ -194,7 +225,7 @@ function Synchronizuj([string]$zrodlo, [string]$cel, [bool]$usuwajNadmiarowe) {
         foreach ($el in Get-ChildItem -LiteralPath $cel -Force -ErrorAction SilentlyContinue) {
             if (-not $wzor.ContainsKey($el.Name)) {
                 try {
-                    Remove-Item -LiteralPath $el.FullName -Recurse -Force -ErrorAction Stop
+                    Do-Kosza $el (Skad $cel)
                     Zapisz "Usunięto nadmiarowy: $($el.FullName)"
                 } catch {
                     Zapisz "NIE udało się usunąć: $($el.FullName) - $($_.Exception.Message)"
@@ -299,7 +330,7 @@ foreach ($nazwa in @($Ustawienia.CzyscFoldery)) {
         # ukryte dowiązania systemowe (np. "Moja muzyka" w Dokumentach) zostają
         if ($el.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         try {
-            Usun-Element $el
+            Do-Kosza $el $nazwa
             Zapisz "Usunięto ($nazwa): $($el.Name)"
         } catch {
             Zapisz "NIE udało się usunąć ($nazwa): $($el.Name) - $($_.Exception.Message)"
@@ -471,6 +502,61 @@ if ([int]$Ustawienia.CzyszczenieCoDni -gt 0) {
         Set-Content -LiteralPath $Znacznik -Value (Get-Date -Format 'yyyy-MM-dd')
         Zapisz "Czyszczenie plików tymczasowych i pamięci przeglądarek: zwolniono $([math]::Round($Zwolniono / 1MB)) MB."
     }
+}
+
+# --- 13. Ślady po poprzednim uczestniku: ostatnio używane pliki ------------------
+if ($Ustawienia.CzyscOstatnioUzywane) {
+    try {
+        # Windows: Ostatnie pliki, Szybki dostęp i listy skoków na pasku zadań
+        $Ostatnie = [Environment]::GetFolderPath('Recent')
+        foreach ($p in $Ostatnie, (Join-Path $Ostatnie 'AutomaticDestinations'), (Join-Path $Ostatnie 'CustomDestinations'),
+                       (Join-Path $env:APPDATA 'Microsoft\Office\Recent')) {
+            Get-ChildItem -LiteralPath $p -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        # Eksplorator: Win+R, wpisane ścieżki, wyszukiwania, ostatnie dokumenty, okna Otwórz/Zapisz
+        $Eksplorator = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'
+        foreach ($k in 'RunMRU', 'TypedPaths', 'WordWheelQuery', 'RecentDocs', 'ComDlg32\OpenSavePidlMRU',
+                       'ComDlg32\LastVisitedPidlMRU', 'ComDlg32\CIDSizeMRU') {
+            Remove-Item -LiteralPath (Join-Path $Eksplorator $k) -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($k in 'Paint\Recent File List', 'Wordpad\Recent File List') {
+            Remove-Item -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Applets\$k" -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        # Microsoft Office: listy ostatnich plików i miejsc (wszystkie wersje i programy)
+        if (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Office') {
+            @(Get-ChildItem -LiteralPath 'HKCU:\Software\Microsoft\Office' -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.PSChildName -in 'File MRU', 'Place MRU' }) |
+                ForEach-Object { Remove-Item -LiteralPath $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        # Adobe Acrobat / Reader
+        foreach ($k in 'Adobe Acrobat', 'Acrobat Reader') {
+            foreach ($l in 'cRecentFiles', 'cRecentFolders') {
+                Remove-Item -LiteralPath "HKCU:\Software\Adobe\$k\DC\AVGeneral\$l" -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        # LibreOffice i OpenOffice: lista ostatnich dokumentów (z miniaturami) w registrymodifications.xcu
+        if (-not (Dziala 'soffice.bin')) {
+            foreach ($xcu in "$env:APPDATA\LibreOffice\4\user\registrymodifications.xcu",
+                             "$env:APPDATA\OpenOffice\4\user\registrymodifications.xcu") {
+                if (-not (Test-Path -LiteralPath $xcu)) { continue }
+                $linie = [IO.File]::ReadAllLines($xcu)
+                $nowe = @($linie | Where-Object { $_ -notmatch 'org\.openoffice\.Office\.Histories/Histories|org\.openoffice\.Office\.Common/History/(PickList|HistoryList)' })
+                if ($nowe.Count -lt $linie.Count) {
+                    [IO.File]::WriteAllLines($xcu, $nowe, (New-Object Text.UTF8Encoding($false)))
+                    Zapisz "Wyczyszczono ostatnie dokumenty: $xcu"
+                }
+            }
+        }
+        # Notatnik w Windows 11 pamięta otwarte karty, także niezapisane
+        $Notatnik = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState'
+        if ((Test-Path -LiteralPath $Notatnik) -and -not (Dziala 'Notepad')) {
+            foreach ($p in 'TabState', 'WindowState') {
+                Get-ChildItem -LiteralPath (Join-Path $Notatnik $p) -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Zapisz 'Wyczyszczono listy ostatnio używanych plików.'
+    } catch { Zapisz "Ostatnio używane: $($_.Exception.Message)" }
 }
 
 # --- Odświeżenie pulpitu -------------------------------------------------

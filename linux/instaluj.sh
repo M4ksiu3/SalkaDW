@@ -29,6 +29,7 @@ POLITYKI_CHROMOWE=(/etc/opt/chrome/policies/managed /etc/chromium/policies/manag
 PLIK_POLITYK=sala-szkolen.json
 APT_BEZ_RESTARTU=/etc/apt/apt.conf.d/52sala-szkolen
 TIMESYNCD_SERWERY=/etc/systemd/timesyncd.conf.d/sala-szkolen.conf
+KOSZ_GLOWNY=/var/lib/sala-szkolen/kosz
 CELE_USYPIANIA=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
 SYGNATURA_FOLDER=/opt/madkom-sygnatura
 SYGNATURA_MENU=/usr/share/applications/madkom-sygnatura.desktop
@@ -185,6 +186,7 @@ if [ "$TRYB" = odinstaluj ]; then
     polityki_firefox 0
     usypianie 0
     rm -rf "$DOCELOWY"
+    [ -d "$KOSZ_GLOWNY" ] && napisz "Kosz bezpieczeństwa $KOSZ_GLOWNY zostaje (są w nim pliki uczestników) - usuń go ręcznie, gdy nie będzie potrzebny."
     napisz "Usunięto sprzątanie i usługę. Aplikacje zostały zainstalowane."
     exit 0
 fi
@@ -485,6 +487,21 @@ if [ "${SYNCHRONIZUJ_ZEGAR:-0}" = 1 ] && command -v timedatectl >/dev/null 2>&1;
     fi
 else
     rm -f "$TIMESYNCD_SERWERY"
+fi
+
+# Kosz bezpieczeństwa: 1733 = każdy może włożyć, nikt poza rootem nie przegląda
+if [ "${KOSZ_BEZPIECZENSTWA:-0}" = 1 ]; then
+    mkdir -p "$(dirname "$KOSZ_GLOWNY")"
+    install -d -m 1733 "$KOSZ_GLOWNY"
+    # starsze niż DNI_W_KOSZU dni
+    find "$KOSZ_GLOWNY" -mindepth 1 -maxdepth 1 -mmin +$(( ${DNI_W_KOSZU:-7} * 1440 )) -exec rm -rf {} + 2>/dev/null
+    # ponad limit KOSZ_MAKS_GB - od najstarszych
+    LIMIT_KB=$(( ${KOSZ_MAKS_GB:-20} * 1024 * 1024 ))
+    while [ "$LIMIT_KB" -gt 0 ] && [ "$(du -sk "$KOSZ_GLOWNY" 2>/dev/null | cut -f1)" -gt "$LIMIT_KB" ]; do
+        NAJSTARSZY="$(find "$KOSZ_GLOWNY" -mindepth 1 -maxdepth 1 -printf '%T@ %p\n' | sort -n | head -n 1 | cut -d' ' -f2-)"
+        [ -n "$NAJSTARSZY" ] || break
+        rm -rf -- "$NAJSTARSZY"
+    done
 fi
 
 # Raz na kilka dni: pamięć pakietów i stare dzienniki systemu

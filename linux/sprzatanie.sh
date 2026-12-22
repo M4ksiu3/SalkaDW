@@ -6,7 +6,9 @@
 #
 #  Pulpit (pliki użytkowników, pliki testowe, skróty, ikony, tapeta), Kosz,
 #  foldery Pobrane/Dokumenty/Obrazy, ciasteczka i zapisane hasła przeglądarek,
-#  wygaszanie ekranu, domyślne programy (LibreOffice), drukarka PDF, polska klawiatura.
+#  wygaszanie ekranu, domyślne programy (LibreOffice), drukarka PDF, polska klawiatura,
+#  listy ostatnio używanych plików. Usuwane pliki trafiają do kosza bezpieczeństwa
+#  /var/lib/sala-szkolen/kosz (przegląda go tylko root).
 #
 #  Wyłączenie: Ustawienia > Sesja i uruchamianie (XFCE) albo
 #  Aplikacje startowe (GNOME/Cinnamon/MATE) > odznacz "Sprzątanie pulpitu".
@@ -51,6 +53,26 @@ mkdir -p "$PULPIT"
 zapisz "=== Start sprzątania: $UZYTKOWNIK, pulpit $PULPIT"
 
 PULPIT_SRODOWISKO="$(echo "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
+
+# --- Kosz bezpieczeństwa ------------------------------------------------
+# Zamiast kasować, przenosimy do <kosz>/<data> <konto> <losowe>/<skąd>. Uczestnik może tam
+# tylko wkładać - nie widzi zawartości. Gdy się nie da - kasujemy jak dawniej.
+KOSZ_GLOWNY="${SALA_KOSZ:-/var/lib/sala-szkolen/kosz}"
+KOSZ_SESJI=""
+do_kosza() {   # $1 = co, $2 = skąd (np. Pulpit)
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    if [ "${KOSZ_BEZPIECZENSTWA:-0}" = 1 ] && [ -d "$KOSZ_GLOWNY" ] && [ -w "$KOSZ_GLOWNY" ]; then
+        if [ -z "$KOSZ_SESJI" ]; then
+            KOSZ_SESJI="$KOSZ_GLOWNY/$(date '+%F %H-%M-%S') $UZYTKOWNIK $(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+            mkdir -m 700 "$KOSZ_SESJI" 2>/dev/null || KOSZ_SESJI=""
+        fi
+        if [ -n "$KOSZ_SESJI" ] && mkdir -p "$KOSZ_SESJI/$2" 2>/dev/null && mv -- "$1" "$KOSZ_SESJI/$2/" 2>/dev/null; then
+            return 0
+        fi
+        zapisz "Kosz bezpieczeństwa niedostępny - usuwam: $1"
+    fi
+    rm -rf -- "$1"
+}
 
 # --- Skróty do przeglądarek i menedżera plików --------------------------
 znajdz_desktop() {   # znajduje plik .desktop zainstalowanego programu
@@ -119,7 +141,7 @@ while IFS= read -r -d '' el; do
     nazwa="$(basename "$el")"
     dozwolony "$nazwa" && continue
     skrot_programu "$el" && continue
-    if rm -rf -- "$el"; then zapisz "Usunięto: $nazwa"; else zapisz "NIE udało się usunąć: $nazwa"; fi
+    if do_kosza "$el" Pulpit; then zapisz "Usunięto: $nazwa"; else zapisz "NIE udało się usunąć: $nazwa"; fi
 done < <(find "$PULPIT" -mindepth 1 -maxdepth 1 -print0)
 
 # --- 1b. Foldery użytkownika (Pobrane, Dokumenty, Obrazy...) ---------------
@@ -144,7 +166,7 @@ for nazwa in ${CZYSC_FOLDERY:-}; do
     [ "$folder" = "${PULPIT%/}" ] && continue
     [ -d "$folder" ] || continue
     while IFS= read -r -d '' el; do
-        if rm -rf -- "$el"; then zapisz "Usunięto ($nazwa): $(basename "$el")"; else zapisz "NIE udało się usunąć ($nazwa): $el"; fi
+        if do_kosza "$el" "$nazwa"; then zapisz "Usunięto ($nazwa): $(basename "$el")"; else zapisz "NIE udało się usunąć ($nazwa): $el"; fi
     done < <(find "$folder" -mindepth 1 -maxdepth 1 -print0)
 done
 
@@ -152,7 +174,7 @@ done
 if [ -n "$FOLDER_PLIKOW_TESTOWYCH" ]; then
     CEL="$PULPIT/$FOLDER_PLIKOW_TESTOWYCH"
     if ! diff -rq "$ZRODLO_PLIKOW" "$CEL" >/dev/null 2>&1; then
-        rm -rf -- "$CEL"
+        do_kosza "$CEL" Pulpit   # zmienione pliki testowe (np. praca uczestnika)
         cp -r --no-preserve=mode,ownership "$ZRODLO_PLIKOW" "$CEL"
         chmod -R u+rwX "$CEL"
         zapisz "Przywrócono folder: $CEL"
@@ -161,7 +183,7 @@ else
     while IFS= read -r -d '' f; do
         nazwa="$(basename "$f")"
         if ! diff -rq "$f" "$PULPIT/$nazwa" >/dev/null 2>&1; then
-            rm -rf -- "${PULPIT:?}/$nazwa"
+            do_kosza "${PULPIT:?}/$nazwa" Pulpit
             cp -r --no-preserve=mode,ownership "$f" "$PULPIT/$nazwa"
             chmod -R u+rwX "$PULPIT/$nazwa"
             zapisz "Przywrócono: $nazwa"
@@ -450,6 +472,24 @@ if [ "${CZYSZCZENIE_CO_DNI:-0}" -gt 0 ] 2>/dev/null; then
         date +%s > "$ZNACZNIK"
         zapisz "Czyszczenie pamięci podręcznej przeglądarek: zwolniono $(( KB / 1024 )) MB."
     fi
+fi
+
+# --- 13. Ślady po poprzednim uczestniku: ostatnio używane pliki ------------------
+if [ "${CZYSC_OSTATNIO_UZYWANE:-0}" = 1 ]; then
+    DANE="${XDG_DATA_HOME:-$HOME/.local/share}"
+    rm -f -- "$DANE/recently-used.xbel"                    # GNOME, XFCE, Cinnamon, MATE, okna otwierania
+    rm -rf -- "$DANE/RecentDocuments"                       # KDE
+    if ! dziala soffice.bin; then                           # LibreOffice / OpenOffice: lista ostatnich dokumentów
+        for xcu in "$KONFIG/libreoffice/4/user/registrymodifications.xcu" "$HOME/.openoffice/4/user/registrymodifications.xcu"; do
+            [ -f "$xcu" ] || continue
+            if grep -qE 'org\.openoffice\.Office\.Histories/Histories|org\.openoffice\.Office\.Common/History/(PickList|HistoryList)' "$xcu"; then
+                grep -vE 'org\.openoffice\.Office\.Histories/Histories|org\.openoffice\.Office\.Common/History/(PickList|HistoryList)' "$xcu" > "$xcu.sala" \
+                    && mv -f -- "$xcu.sala" "$xcu" && zapisz "Wyczyszczono ostatnie dokumenty: $xcu"
+            fi
+        done
+    fi
+    for h in .bash_history .zsh_history; do [ -s "$HOME/$h" ] && : > "$HOME/$h"; done   # historia terminala
+    zapisz "Wyczyszczono listy ostatnio używanych plików."
 fi
 
 # Odświeżenie pulpitu XFCE

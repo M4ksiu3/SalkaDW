@@ -33,6 +33,19 @@ $Ustawienia = @{
     # Opróżniać Kosz przy każdym logowaniu?
     OproznijKosz        = $true
 
+    # Kosz bezpieczeństwa: pliki usuwane przez sprzątanie (pulpit, Pobrane, Dokumenty, Obrazy,
+    # zmienione pliki testowe) trafiają do C:\SalaSzkolen-kosz zamiast znikać na zawsze.
+    # Przegląda go tylko administrator (prowadzący); uczestnik może tam tylko wkładać.
+    # Trzymane DniWKoszu dni, najwyżej KoszMaksGB GB (najstarsze znikają pierwsze).
+    KoszBezpieczenstwa  = $true
+    DniWKoszu           = 7
+    KoszMaksGB          = 20
+
+    # Ślady po poprzednim uczestniku: listy ostatnio otwieranych plików (Windows, Szybki dostęp,
+    # okna Otwórz/Zapisz, Win+R, wyszukiwanie, Office, LibreOffice, OpenOffice, Acrobat, Paint)
+    # i niezapisane karty Notatnika - czyszczone przy każdym logowaniu.
+    CzyscOstatnioUzywane = $true
+
     # Foldery użytkownika czyszczone przy każdym logowaniu (wszystko w środku jest usuwane).
     # Możliwe: 'Pobrane', 'Dokumenty', 'Obrazy', 'Muzyka', 'Wideo'.  @() = nie czyścić.
     # Folderów w OneDrive i na dyskach sieciowych skrypt nie rusza.

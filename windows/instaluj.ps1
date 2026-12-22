@@ -53,7 +53,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (11)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (12)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -171,6 +171,7 @@ function Ustaw-Zasady([switch]$UsunWszystkie) {
     }
 }
 $KluczSkojarzen = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
+$KoszGlowny = Join-Path $env:SystemDrive 'SalaSzkolen-kosz'
 
 # =====================================================================
 #  ODINSTALOWANIE
@@ -188,6 +189,9 @@ if ($Odinstaluj) {
         Remove-Item -LiteralPath $Docelowy -Recurse -Force -ErrorAction SilentlyContinue
     } else {
         Napisz "Folder $Docelowy usuń ręcznie (skrypt z niego działa)." 'Yellow'
+    }
+    if (Test-Path -LiteralPath $KoszGlowny) {
+        Napisz "Kosz bezpieczeństwa $KoszGlowny zostaje (są w nim pliki uczestników) - usuń go ręcznie, gdy nie będzie potrzebny." 'Yellow'
     }
     Napisz 'Gotowe. Aplikacje zostały zainstalowane - usuń je w Ustawieniach, jeśli trzeba.' 'Green'
     exit 0
@@ -741,6 +745,41 @@ if ($Ustawienia.SynchronizujZegar) {
         if ($LASTEXITCODE -eq 0) { Napisz "Zegar zsynchronizowany: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" }
         else { Napisz "Zegar: synchronizacja nieudana (Windows spróbuje sam później) - $($wynik -replace '\s+', ' ')" 'Yellow' }
     } catch { Napisz "Zegar: $($_.Exception.Message)" 'Yellow' }
+}
+
+# --- Kosz bezpieczeństwa: założenie i porządki --------------------------------
+if ($Ustawienia.KoszBezpieczenstwa) {
+    try {
+        if (-not (Test-Path -LiteralPath $KoszGlowny)) {
+            New-Item -ItemType Directory -Path $KoszGlowny | Out-Null
+            # Administratorzy i SYSTEM - pełny dostęp; Użytkownicy - tylko zakładanie folderów
+            # i wkładanie plików (bez przeglądania zawartości)
+            Uruchom-Program 'icacls.exe' @($KoszGlowny, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F',
+                                           '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-545:(CI)(AD,WD,X,RA)') | Out-Null
+            $k = Get-Item -LiteralPath $KoszGlowny -Force
+            $k.Attributes = $k.Attributes -bor [IO.FileAttributes]::Hidden
+            Napisz "Kosz bezpieczeństwa: $KoszGlowny" 'Cyan'
+        }
+        function Usun-Z-Kosza($folder) {
+            try { [IO.Directory]::Delete($folder.FullName, $true) }
+            catch { Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        $wpisy = @(Get-ChildItem -LiteralPath $KoszGlowny -Directory -Force -ErrorAction SilentlyContinue | Sort-Object CreationTime)
+        $granica = (Get-Date).AddDays(-[int]$Ustawienia.DniWKoszu)
+        $zostaja = @()
+        foreach ($w in $wpisy) { if ($w.CreationTime -lt $granica) { Usun-Z-Kosza $w } else { $zostaja += $w } }
+        $limit = [double]$Ustawienia.KoszMaksGB * 1GB
+        if ($limit -gt 0 -and $zostaja.Count) {
+            $rozmiary = foreach ($w in $zostaja) {
+                [pscustomobject]@{ Folder = $w; Bajty = [long](Get-ChildItem -LiteralPath $w.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
+            }
+            $suma = [long]($rozmiary | Measure-Object Bajty -Sum).Sum
+            foreach ($r in $rozmiary) {   # od najstarszych
+                if ($suma -le $limit) { break }
+                Usun-Z-Kosza $r.Folder; $suma -= $r.Bajty
+            }
+        }
+    } catch { Napisz "Kosz bezpieczeństwa: $($_.Exception.Message)" 'Yellow' }
 }
 
 # --- Raz na kilka dni: pliki tymczasowe Windows ---------------------------------

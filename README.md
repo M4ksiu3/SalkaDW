@@ -2,7 +2,8 @@
 
 Przy każdym logowaniu skrypt czyści pulpit i ustawia tapetę MADKOM. Znikają pliki i foldery utworzone przez uczestników (`.odt`, `.txt`, `.pdf`, pobrane pliki, nowe foldery). Zostają Kosz, Ten komputer, Eksplorator plików, przeglądarki, skróty do zainstalowanych programów i folder **Pliki testowe**, przywracany ze wzorca. Pliki testowe z logo MADKOM są w formatach: docx, xlsx, odt, ods, odp, pptx, rtf, txt, csv, pdf, png i jpg.
 
-Przy logowaniu skrypt czyści też:
+Przy logowaniu skrypt czyści też (usunięte pliki trafiają na 7 dni do **kosza bezpieczeństwa**, który przegląda tylko administrator):
+- **listy ostatnio używanych plików** (Windows, Office, LibreOffice, OpenOffice, Acrobat, Notatnik);
 - foldery **Pobrane, Dokumenty i Obrazy**;
 - **ciasteczka i zapisane hasła w przeglądarkach**, więc nikt nie zostaje zalogowany ani nie zaloguje się cudzym hasłem; historia zostaje.
 
