@@ -32,7 +32,9 @@ Komputer wyłączony o 20:00 niczego nie nadrabia. Gdyby nadrabiał, wyłączył
 - Przywraca ustawienia systemu, gdyby ktoś je zmienił:
   - Windows Update nie restartuje komputera między 7:00 a 19:00;
   - komputer nie usypia przy zasilaniu z sieci;
-  - przeglądarki kasują ciasteczka przy zamknięciu i startują od nowej karty;
+  - przeglądarki kasują ciasteczka przy zamknięciu;
+  - Chrome, Edge i Firefox startują od **strony startowej** (`StronaStartowa`, domyślnie madkom.pl) i mają przycisk „Strona główna”;
+  - na pasku zakładek jest folder **„Sala szkoleniowa”** z zakładkami MADKOM, ePUAP i EZD RP (`Zakladki`). Uczestnik nie może ich usunąć ani zmienić. Jego historia i własne zakładki zostają;
   - dokumenty `.odt`, `.ods`, `.odp` otwiera LibreOffice, a PDF Adobe Acrobat Reader. Gdy na komputerze nie ma Microsoft Office, LibreOffice otwiera też `.docx`, `.xlsx` i `.pptx`.
 - **Synchronizuje zegar** z serwerami Głównego Urzędu Miar (`tempus1.gum.gov.pl`, `tempus2.gum.gov.pl`) i Microsoftu. Poprawia go nawet wtedy, gdy rozjechał się o wiele godzin, np. po wyczerpaniu baterii płyty głównej. Bez dobrego zegara nie działa podpis elektroniczny (Madkom Sygnatura) ani logowanie do części systemów. W domenie zegar ustawia kontroler domeny, więc skrypt tylko wymusza synchronizację. Linux: chrony albo systemd-timesyncd (doinstalowuje się, jeśli nie ma żadnego).
 - Co 7 dni usuwa stare pliki tymczasowe Windows (`C:\Windows\Temp`, raporty błędów, pamięć Optymalizacji dostarczania). Linux: pamięć pakietów (`apt-get clean` / `dnf clean packages`) i dzienniki systemu starsze niż 4 tygodnie.
@@ -196,6 +198,17 @@ Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administrat
 **Na pulpicie ma zostać jakiś plik (np. skrót do strony EZD).** Dopisz jego nazwę w ustawieniach: Windows `ZachowajNaPulpicie = @('EZD RP.url')`, Linux `ZACHOWAJ_NA_PULPICIE="ezd-rp.desktop"`.
 
 **Uczestnicy mają zapisywać pliki między dniami szkolenia.** Ustaw `CzyscFoldery = @()` (Linux: `CZYSC_FOLDERY=""`). Pulpit dalej będzie czyszczony.
+
+**Chcę dodać zakładkę do systemu szkoleniowego (np. SIDAS).** Dopisz ją w `windows/ustawienia.ps1`:
+
+```powershell
+Zakladki = [ordered]@{
+    'MADKOM'            = 'https://madkom.pl'
+    'SIDAS - szkolenie' = 'https://adres-systemu'
+}
+```
+
+Linux (`linux/ustawienia.conf`): `"SIDAS - szkolenie|https://adres-systemu"` w `ZAKLADKI=( ... )`. Potem przebuduj paczkę i wypchnij na GitHub. Komputery pobiorą zmianę same, a zakładka pojawi się po ponownym uruchomieniu przeglądarki. Stronę startową zmienisz w `StronaStartowa`. Wpisz tam `''`, jeśli przeglądarka ma startować od nowej karty.
 
 **Zegar dalej się rozjeżdża.** Sprawdź w PowerShell jako administrator `w32tm /query /status` (pole „Źródło” powinno wskazywać serwer czasu). Jeśli sieć blokuje serwery GUM, wpisz w `SerweryCzasu` serwer czasu z firmowej sieci.
 

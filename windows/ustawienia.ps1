@@ -43,6 +43,20 @@ $Ustawienia = @{
     # Historia i zakładki ZOSTAJĄ.
     CzyscCiasteczka     = $true
 
+    # Strona startowa przeglądarek (Chrome, Edge, Firefox) i przycisk "Strona główna".
+    # '' = przeglądarka startuje od nowej karty.
+    StronaStartowa      = 'https://madkom.pl'
+
+    # Zakładki na pasku zakładek, w folderze NazwaFolderuZakladek. Uczestnik ich nie usunie
+    # ani nie zmieni; historia i jego własne zakładki zostają.  [ordered]@{} = bez zakładek.
+    # Dopisz tu adresy systemów szkoleniowych, np. 'SIDAS - szkolenie' = 'https://...'
+    NazwaFolderuZakladek = 'Sala szkoleniowa'
+    Zakladki            = [ordered]@{
+        'MADKOM' = 'https://madkom.pl'
+        'ePUAP'  = 'https://epuap.gov.pl/wps/portal'
+        'EZD RP' = 'https://www.gov.pl/web/ezd-rp/'
+    }
+
     # Przeglądarki nie proponują zapisywania haseł, a hasła zapisane wcześniej
     # są kasowane przy logowaniu (kolejna osoba nie zaloguje się cudzym hasłem).
     BezZapisywaniaHasel = $true

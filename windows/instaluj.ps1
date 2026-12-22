@@ -53,7 +53,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (10)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (11)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -64,22 +64,52 @@ function Uruchom-Program([string]$program, [string[]]$argumenty) {
 }
 
 # --- Zasady (polityki) w rejestrze HKLM --------------------------------------
-# Grupa = przełącznik w ustawienia.ps1. Włączony - wartość jest ustawiana, wyłączony - usuwana.
+# Grupa = przełącznik w ustawienia.ps1 (albo gotowe $true/$false). Włączony - wartość
+# jest ustawiana, wyłączony - usuwana.
 function Lista-Zasad {
     $chrome  = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
     $edge    = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
     $firefox = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'
     $wu      = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
     $okna    = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows'
+    # Strona startowa i zakładki (zakładki jako JSON - ten sam format w Chrome, Edge i Firefox)
+    $strona   = "$($Ustawienia.StronaStartowa)".Trim()
+    $startowa = [bool]$strona
+    $zakladkiJson = ''
+    if ($Ustawienia.Zakladki -and $Ustawienia.Zakladki.Count -gt 0) {
+        $lista = @([ordered]@{ toplevel_name = "$($Ustawienia.NazwaFolderuZakladek)" })
+        foreach ($nazwa in $Ustawienia.Zakladki.Keys) { $lista += [ordered]@{ name = "$nazwa"; url = "$($Ustawienia.Zakladki[$nazwa])" } }
+        $zakladkiJson = ConvertTo-Json -InputObject $lista -Compress
+    }
+    $zakladki = [bool]$zakladkiJson
+    # Start: strona startowa (4) albo nowa karta (5) - nigdy przywracanie poprzedniej sesji,
+    # bo przywróciłoby też zalogowania
+    $restart = [bool]$Ustawienia.CzyscCiasteczka -or $startowa
+    $trybStartu = if ($startowa) { 4 } else { 5 }
     @(
+        @($restart,  $chrome, 'RestoreOnStartup', $trybStartu),
+        @($restart,  $edge,   'RestoreOnStartup', $trybStartu),
+        @($startowa, "$chrome\RestoreOnStartupURLs", '1', $strona),
+        @($startowa, "$edge\RestoreOnStartupURLs", '1', $strona),
+        @($startowa, $chrome, 'HomepageLocation', $strona),
+        @($startowa, $chrome, 'HomepageIsNewTabPage', 0),
+        @($startowa, $chrome, 'ShowHomeButton', 1),
+        @($startowa, $edge,   'HomepageLocation', $strona),
+        @($startowa, $edge,   'HomepageIsNewTabPage', 0),
+        @($startowa, $edge,   'ShowHomeButton', 1),
+        @($startowa, "$firefox\Homepage", 'URL', $strona),
+        @($startowa, "$firefox\Homepage", 'StartPage', 'homepage'),
+        @($zakladki, $chrome,  'ManagedBookmarks', $zakladkiJson),
+        @($zakladki, $chrome,  'BookmarkBarEnabled', 1),
+        @($zakladki, $edge,    'ManagedFavorites', $zakladkiJson),
+        @($zakladki, $edge,    'FavoritesBarEnabled', 1),
+        @($zakladki, $firefox, 'ManagedBookmarks', $zakladkiJson),
+        @($zakladki, $firefox, 'DisplayBookmarksToolbar', 1),
         # Ciasteczka i dane stron tylko na czas pracy przeglądarki; historia zostaje.
-        # Przeglądarka startuje od nowej karty (przywrócenie sesji przywróciłoby też logowanie)
-        # i nie działa w tle po zamknięciu okna.
+        # Przeglądarka nie działa w tle po zamknięciu okna.
         @('CzyscCiasteczka', $chrome, 'DefaultCookiesSetting', 4),
-        @('CzyscCiasteczka', $chrome, 'RestoreOnStartup', 5),
         @('CzyscCiasteczka', $chrome, 'BackgroundModeEnabled', 0),
         @('CzyscCiasteczka', $edge, 'DefaultCookiesSetting', 4),
-        @('CzyscCiasteczka', $edge, 'RestoreOnStartup', 5),
         @('CzyscCiasteczka', $edge, 'BackgroundModeEnabled', 0),
         @('CzyscCiasteczka', $edge, 'StartupBoostEnabled', 0),
         @('CzyscCiasteczka', "$firefox\SanitizeOnShutdown", 'Cookies', 1),
@@ -130,7 +160,8 @@ function Utworz-Klucz([string]$klucz) {
 function Ustaw-Zasady([switch]$UsunWszystkie) {
     foreach ($z in Lista-Zasad) {
         $grupa, $klucz, $nazwa, $wartosc = $z
-        if (-not $UsunWszystkie -and $Ustawienia[$grupa] -eq $true) {
+        $wlaczone = if ($grupa -is [bool]) { $grupa } else { $Ustawienia[$grupa] -eq $true }
+        if (-not $UsunWszystkie -and $wlaczone) {
             Utworz-Klucz $klucz
             $typ = if ($wartosc -is [string]) { 'String' } else { 'DWord' }
             Set-ItemProperty -LiteralPath $klucz -Name $nazwa -Value $wartosc -Type $typ

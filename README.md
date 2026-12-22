@@ -18,6 +18,7 @@ Przy starcie komputera i codziennie o 7:00 skrypt:
 - pilnuje, żeby Windows Update nie restartował komputera w godzinach szkolenia, a komputer nie usypiał;
 - **synchronizuje zegar** (serwery Głównego Urzędu Miar), bo bez tego nie działa podpis elektroniczny;
 - **co 7 dni czyści pliki tymczasowe** i pamięć podręczną przeglądarek;
+- ustawia w przeglądarkach **stronę startową** (madkom.pl) i **zakładki „Sala szkoleniowa”**: MADKOM, ePUAP, EZD RP. Uczestnik nie może ich usunąć;
 - ustawia domyślne programy: `.odt` otwiera LibreOffice, a PDF Acrobat Reader.
 
 **Wieczorem o 20:00** komputer:

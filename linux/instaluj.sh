@@ -59,12 +59,38 @@ czekaj_na_internet() {   # $1 = serwer do sprawdzenia
     return 1
 }
 
+# --- Strona startowa i zakładki ----------------------------------------------
+json_tekst() { local t="${1//\\/\\\\}"; t="${t//\"/\\\"}"; printf '"%s"' "$t"; }
+zakladki_json() {   # zakładki z ustawień jako JSON (format Chrome/Edge/Firefox); kod 1 = brak
+    local wpis json
+    declare -p ZAKLADKI >/dev/null 2>&1 && [ ${#ZAKLADKI[@]} -gt 0 ] || return 1
+    json="[{\"toplevel_name\": $(json_tekst "${FOLDER_ZAKLADEK:-Sala szkoleniowa}")}"
+    for wpis in "${ZAKLADKI[@]}"; do
+        json+=", {\"name\": $(json_tekst "${wpis%%|*}"), \"url\": $(json_tekst "${wpis#*|}")}"
+    done
+    printf '%s]' "$json"
+}
+
 # --- Zasady przeglądarek Chrome / Chromium / Edge (pliki JSON) -------------------
 polityki_przegladarek() {   # $1 = 1 ustaw wg ustawień, 0 usuń
-    local wpisy=() k tekst
+    local wpisy=() k tekst strona="${STRONA_STARTOWA:-}" zakladki=""
     if [ "$1" = 1 ]; then
-        # ciasteczka tylko na czas pracy przeglądarki, start od nowej karty, bez pracy w tle
-        [ "${CZYSC_CIASTECZKA:-0}" = 1 ] && wpisy+=('"DefaultCookiesSetting": 4' '"RestoreOnStartup": 5' '"BackgroundModeEnabled": false')
+        zakladki="$(zakladki_json)" || zakladki=""
+        # Start: strona startowa (4) albo nowa karta (5) - nigdy przywracanie poprzedniej
+        # sesji, bo przywróciłoby też zalogowania
+        if [ "${CZYSC_CIASTECZKA:-0}" = 1 ] || [ -n "$strona" ]; then
+            wpisy+=("\"RestoreOnStartup\": $([ -n "$strona" ] && echo 4 || echo 5)")
+        fi
+        if [ -n "$strona" ]; then
+            wpisy+=("\"RestoreOnStartupURLs\": [$(json_tekst "$strona")]" "\"HomepageLocation\": $(json_tekst "$strona")"
+                    '"HomepageIsNewTabPage": false' '"ShowHomeButton": true')
+        fi
+        if [ -n "$zakladki" ]; then
+            wpisy+=("\"ManagedBookmarks\": $zakladki" "\"ManagedFavorites\": $zakladki"
+                    '"BookmarkBarEnabled": true' '"FavoritesBarEnabled": true')
+        fi
+        # ciasteczka tylko na czas pracy przeglądarki, bez pracy w tle
+        [ "${CZYSC_CIASTECZKA:-0}" = 1 ] && wpisy+=('"DefaultCookiesSetting": 4' '"BackgroundModeEnabled": false')
         [ "${BEZ_ROZPRASZACZY:-0}" = 1 ] && wpisy+=('"DefaultBrowserSettingEnabled": false' '"PromotionalTabsEnabled": false' '"HideFirstRunExperience": true')
         [ "${BEZ_ZAPISYWANIA_HASEL:-0}" = 1 ] && wpisy+=('"PasswordManagerEnabled": false')
     fi
@@ -94,10 +120,12 @@ polityki_firefox() {   # $1 = 1 ustaw wg ustawień, 0 przywróć oryginał
         return 0
     fi
     for plik in "${cele[@]}"; do
-        python3 -I - "$plik" "$1" "${CZYSC_CIASTECZKA:-0}" "${BEZ_ROZPRASZACZY:-0}" "${BEZ_ZAPISYWANIA_HASEL:-0}" <<'PY' || BLEDY+=("Firefox - zasady w $plik")
+        python3 -I - "$plik" "$1" "${CZYSC_CIASTECZKA:-0}" "${BEZ_ROZPRASZACZY:-0}" "${BEZ_ZAPISYWANIA_HASEL:-0}" \
+                "${STRONA_STARTOWA:-}" "$(zakladki_json || true)" <<'PY' || BLEDY+=("Firefox - zasady w $plik")
 import json, os, sys
 plik, ustaw = sys.argv[1], sys.argv[2] == '1'
 ciasteczka, rozpraszacze, bez_hasel = sys.argv[3] == '1', sys.argv[4] == '1', sys.argv[5] == '1'
+strona, zakladki = sys.argv[6].strip(), sys.argv[7].strip()
 kopia = plik + '.sala-szkolen-kopia'
 if not os.path.exists(kopia):
     if not ustaw:
@@ -111,6 +139,10 @@ if ustaw and ciasteczka:
     dodatki['SanitizeOnShutdown'] = {'Cookies': True, 'Sessions': True}
 if ustaw and rozpraszacze:
     dodatki.update({'DontCheckDefaultBrowser': True, 'OverrideFirstRunPage': '', 'OverridePostUpdatePage': ''})
+if ustaw and strona:
+    dodatki['Homepage'] = {'URL': strona, 'StartPage': 'homepage', 'Locked': False}
+if ustaw and zakladki:
+    dodatki.update({'ManagedBookmarks': json.loads(zakladki), 'DisplayBookmarksToolbar': True})
 if ustaw and bez_hasel:
     dodatki.update({'PasswordManagerEnabled': False, 'OfferToSaveLogins': False})
 if not dodatki:
