@@ -452,16 +452,8 @@ if ($Ustawienia.UstawieniaRegionalne) {
         # Tylko jedna klawiatura: Polski (programisty). Znika przełączanie Alt+Shift
         # na angielską albo na "Polski (214)" z literami w innych miejscach.
         $Uklad = if ($Ustawienia.UkladKlawiatury) { $Ustawienia.UkladKlawiatury } else { '0415:00000415' }
-        $Jezyki = Get-WinUserLanguageList
-        $Dobrze = $Jezyki.Count -eq 1 -and $Jezyki[0].LanguageTag -eq 'pl-PL' -and
-                  $Jezyki[0].InputMethodTips.Count -eq 1 -and $Jezyki[0].InputMethodTips[0] -eq $Uklad
-        if (-not $Dobrze) {
-            $Nowe = New-WinUserLanguageList -Language 'pl-PL'
-            $Nowe[0].InputMethodTips.Clear()
-            $Nowe[0].InputMethodTips.Add($Uklad)
-            Set-WinUserLanguageList -LanguageList $Nowe -Force
-            Zapisz "Klawiatura: tylko polska ($Uklad)."
-        }
+        . (Join-Path $Folder 'klawiatura.ps1')
+        Zapisz (Ustaw-Klawiature $Uklad)
     } catch { Zapisz "Ustawienia regionalne: $($_.Exception.Message)" }
 }
 

@@ -24,6 +24,10 @@ Przy starcie komputera i codziennie o 7:00 skrypt:
 
 **Tryb odchudzony.** Na komputerach z najwyżej 4 GB RAM albo dyskiem do 64 GB skrypt sam instaluje mniej: jedną przeglądarkę (Windows: Edge, Linux: Firefox) i LibreOffice, bez OpenOffice i Acrobat Readera. Narzędzia EZD RP, Madkom Sygnatura i 7-Zip zostają. Wyłącza też animacje i zbędny autostart oraz usypia nieużywane karty przeglądarki.
 
+**Po 120 minutach bezczynności** komputer najpierw pobiera i instaluje aktualizacje, a dopiero potem się wyłącza. Ruch myszy anuluje wyłączenie.
+
+**Aktualizacje programów.** Przed wyłączeniem (wieczorem albo po bezczynności) skrypt instaluje też nowe wersje LibreOffice, OpenOffice, Firefoksa, 7-Zip i .NET. Przed aktualizacją tworzy punkt przywracania Windows.
+
 **Aktualizacja ręczna.** Skrót **Aktualizuj salę** w prawym górnym rogu pulpitu pobiera paczkę z GitHuba na nowo i ją instaluje (na koncie administratora wystarczy kliknąć „Tak”, bez hasła).
 
 **Zabezpieczenia:**

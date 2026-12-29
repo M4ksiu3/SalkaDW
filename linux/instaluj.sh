@@ -8,6 +8,8 @@
 #                                     (uruchamia to usługa przy starcie)
 #  sudo bash instaluj.sh --wylacz     kontrola + aktualizacje systemu + wyłączenie komputera
 #                                     (uruchamia to timer sala-szkolen-wylaczanie wieczorem)
+#  sudo bash instaluj.sh --bezczynnosc  jak --wylacz, ale tylko gdy nikt nie używa komputera
+#                                     (co 5 minut sprawdza to timer sala-szkolen-bezczynnosc)
 #  sudo bash instaluj.sh --pobierz    pobiera paczkę na nowo i ją instaluje (skrót "Aktualizuj salę")
 #  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie, usługi i ustawione zasady
 #
@@ -34,6 +36,8 @@ KOSZ_GLOWNY=/var/lib/sala-szkolen/kosz
 DCONF_WARTOSCI=/etc/dconf/db/local.d/90-sala-szkolen
 DCONF_BLOKADY=/etc/dconf/db/local.d/locks/90-sala-szkolen
 DCONF_PROFIL=/etc/dconf/profile/user
+USLUGA_BEZCZYNNOSCI=/etc/systemd/system/sala-szkolen-bezczynnosc.service
+TIMER_BEZCZYNNOSCI=/etc/systemd/system/sala-szkolen-bezczynnosc.timer
 SKROT_AKTUALIZUJ=/usr/share/applications/sala-szkolen-aktualizuj.desktop
 ODCHUDZONY=0   # ustawia ustaw_tryb_odchudzony
 CELE_USYPIANIA=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
@@ -46,9 +50,11 @@ FOLDER_PACZKI="$(dirname "$FOLDER_SKRYPTU")"
 TRYB=pelny
 WYLACZ=0
 POBIERZ=0
+BEZCZYNNOSC=0
 case "${1:-}" in
     --kontrola)   TRYB=kontrola ;;
     --wylacz)     TRYB=kontrola; WYLACZ=1 ;;
+    --bezczynnosc) TRYB=kontrola; WYLACZ=1; BEZCZYNNOSC=1 ;;
     --pobierz)    TRYB=kontrola; POBIERZ=1 ;;
     --odinstaluj) TRYB=odinstaluj ;;
     "") ;;
@@ -232,9 +238,9 @@ usypianie() {   # $1 = 1 zablokuj usypianie, 0 przywróć (tylko jeśli my bloko
 
 # =====================================================================
 if [ "$TRYB" = odinstaluj ]; then
-    systemctl disable --now sala-szkolen-kontrola.timer sala-szkolen-wylaczanie.timer 2>/dev/null
+    systemctl disable --now sala-szkolen-kontrola.timer sala-szkolen-wylaczanie.timer sala-szkolen-bezczynnosc.timer 2>/dev/null
     systemctl disable --now sala-szkolen-kontrola.service 2>/dev/null
-    rm -f "$SKROT_AKTUALIZUJ" "$AUTOSTART" "$USLUGA" "$TIMER" "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA" "$APT_BEZ_RESTARTU" "$TIMESYNCD_SERWERY"
+    rm -f "$USLUGA_BEZCZYNNOSCI" "$TIMER_BEZCZYNNOSCI" "$SKROT_AKTUALIZUJ" "$AUTOSTART" "$USLUGA" "$TIMER" "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA" "$APT_BEZ_RESTARTU" "$TIMESYNCD_SERWERY"
     systemctl daemon-reload 2>/dev/null
     polityki_przegladarek 0
     polityki_firefox 0
@@ -280,13 +286,61 @@ fi
 . "$DOCELOWY/ustawienia.conf"
 [ "$TRYB" = kontrola ] && [ "$WYLACZ" != 1 ] && [ "$POBIERZ" != 1 ] && [ "$KONTROLA_PRZY_STARCIE" != 1 ] && exit 0
 
+# --- Bezczynność ------------------------------------------------------------
+sekundy_bezczynnosci() {   # wypisuje, ile sekund nikt nie używa komputera; kod 1 = nie wiadomo
+    local sesja konto uid ms pid xauth ekran k
+    sesja="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
+    [ -n "$sesja" ] && [ "$(loginctl show-session "$sesja" -p Class --value 2>/dev/null)" = user ] || return 1
+    konto="$(loginctl show-session "$sesja" -p Name --value)"
+    uid="$(loginctl show-session "$sesja" -p User --value)"
+    for k in $KONTA_POMINIETE; do [ "$k" = "$konto" ] && return 1; done
+    # GNOME (X11 i Wayland)
+    ms="$(runuser -u "$konto" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+          gdbus call --session --timeout 5 --dest org.gnome.Mutter.IdleMonitor --object-path /org/gnome/Mutter/IdleMonitor/Core \
+          --method org.gnome.Mutter.IdleMonitor.GetIdletime 2>/dev/null | sed -n 's/^(uint64 \([0-9]*\),)$/\1/p')"
+    # inne pulpity X11
+    if [ -z "$ms" ] && command -v xprintidle >/dev/null 2>&1; then
+        ekran="$(loginctl show-session "$sesja" -p Display --value 2>/dev/null)"
+        for pid in $(pgrep -u "$uid" 2>/dev/null); do
+            xauth="$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^XAUTHORITY=//p' | head -n 1)"
+            [ -n "$xauth" ] && break
+        done
+        ms="$(runuser -u "$konto" -- env DISPLAY="${ekran:-:0}" ${xauth:+XAUTHORITY="$xauth"} xprintidle 2>/dev/null | grep -oE '^[0-9]+$')"
+    fi
+    [ -n "$ms" ] || return 1
+    echo $(( ms / 1000 ))
+}
+ktos_wrocil() {   # przerwa krótsza niż limit = ktoś ruszył myszą, odkąd zaczęliśmy
+    local s; s="$(sekundy_bezczynnosci)" || return 0
+    [ "$s" -lt $(( BEZCZYNNOSC_MINUT * 60 )) ]
+}
+if [ "$BEZCZYNNOSC" = 1 ]; then
+    [ "${BEZCZYNNOSC_MINUT:-0}" -gt 0 ] || exit 0
+    ktos_wrocil && exit 0
+    systemctl is-active sala-szkolen-kontrola.service sala-szkolen-wylaczanie.service 2>/dev/null | grep -qE '^activ' && exit 0
+    napisz "Nikt nie używa komputera od ponad $BEZCZYNNOSC_MINUT min - aktualizacje i wyłączenie."
+fi
+
+# --- Punkt przywracania (Timeshift, raz dziennie) ---------------------------------
+punkt_przywracania() {
+    [ "${PUNKT_PRZYWRACANIA:-0}" = 1 ] && command -v timeshift >/dev/null 2>&1 || return 0
+    [ "$(cat "$DOCELOWY/.punkt-przywracania" 2>/dev/null)" = "$(date +%F)" ] && return 0
+    if timeshift --create --scripted --comments "SalaSzkolen - przed aktualizacja" >/dev/null 2>&1; then
+        date +%F > "$DOCELOWY/.punkt-przywracania"; napisz "Punkt przywracania (Timeshift): utworzony."
+    else
+        napisz "Punkt przywracania (Timeshift): nie udało się utworzyć."
+    fi
+}
+
 if command -v apt-get >/dev/null 2>&1; then MP=apt
 elif command -v dnf >/dev/null 2>&1; then MP=dnf
 else MP=""; BLEDY+=("Nieznany menedżer pakietów - zainstaluj przeglądarki ręcznie."); fi
 
 # --- Wieczorem: aktualizacje systemu i wyłączenie (tylko --wylacz) --------------
 wylacz_komputer() {
+    if [ "$BEZCZYNNOSC" = 1 ] && ktos_wrocil; then napisz "Ktoś wrócił do komputera - nie wyłączam."; return; fi
     if [ "${AKTUALIZACJE_SYSTEMU:-0}" = 1 ]; then
+        punkt_przywracania
         napisz "Aktualizacje systemu..."
         if [ "$MP" = apt ]; then
             apt-get update -qq && apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade \
@@ -294,6 +348,16 @@ wylacz_komputer() {
         elif [ "$MP" = dnf ]; then
             dnf -y -q upgrade && napisz "Aktualizacje systemu: zainstalowane." || napisz "Aktualizacje systemu: BŁĄD."
         fi
+    fi
+    if [ "$BEZCZYNNOSC" = 1 ]; then
+        if ktos_wrocil; then napisz "Ktoś wrócił do komputera - nie wyłączam."; return; fi
+        napisz "Aktualizacje gotowe, nikt nie używa komputera - wyłączam za 5 minut."
+        shutdown -h +5 "Nikt nie używa komputera: wyłączy się za 5 minut. Aby anulować, rusz myszą." 2>&1
+        for _ in $(seq 1 100); do
+            sleep 3
+            if ktos_wrocil; then shutdown -c 2>/dev/null; napisz "Ktoś wrócił do komputera - wyłączenie anulowane."; return; fi
+        done
+        return
     fi
     if [ -n "$(who 2>/dev/null)" ]; then
         napisz "Ktoś jest zalogowany - wyłączam za 10 minut."
@@ -340,13 +404,14 @@ sprawdz_aktualizacje() {   # kod 0 = zainstalowano nową paczkę
     if [ ! -f "$tmp/SalaSzkolen/linux/instaluj.sh" ]; then
         napisz "Aktualizacja: BŁĄD - w paczce nie ma linux/instaluj.sh"; rm -rf "$tmp"; return 1
     fi
+    punkt_przywracania
     bash "$tmp/SalaSzkolen/linux/instaluj.sh"; kod=$?
     rm -rf "$tmp"
     napisz "Aktualizacja: zakończona (kod $kod)."
     return 0
 }
 if [ "$POBIERZ" = 1 ]; then
-    if systemctl is-active sala-szkolen-kontrola.service sala-szkolen-wylaczanie.service 2>/dev/null | grep -qE '^activ'; then
+    if systemctl is-active sala-szkolen-kontrola.service sala-szkolen-wylaczanie.service sala-szkolen-bezczynnosc.service 2>/dev/null | grep -qE '^activ'; then
         napisz "Komputer właśnie sam sprawdza aplikacje i aktualizacje. Spróbuj ponownie za kilkanaście minut."; exit 1
     fi
     sprawdz_aktualizacje || { napisz "Paczka nie została zainstalowana - powód jest wyżej."; exit 1; }
@@ -446,6 +511,7 @@ jest_ntp() {
         || [ -x /usr/lib/systemd/systemd-timesyncd ] || command -v ntpd >/dev/null 2>&1
 }
 [ "${SYNCHRONIZUJ_ZEGAR:-0}" = 1 ] && ! jest_ntp && DO_ZROBIENIA+=(zegar)
+[ "${BEZCZYNNOSC_MINUT:-0}" -gt 0 ] && ! command -v xprintidle >/dev/null 2>&1 && DO_ZROBIENIA+=(pomiar-bezczynnosci)
 
 if [ ${#DO_ZROBIENIA[@]} -eq 0 ]; then
     napisz "Wszystkie aplikacje są już zainstalowane."
@@ -525,6 +591,9 @@ elif [ -n "$MP" ]; then
                 apt-get install -y -qq 7zip || apt-get install -y -qq p7zip-full || BLEDY+=("7-Zip") ;;
             dnf:7zip)
                 dnf install -y -q 7zip || dnf install -y -q p7zip p7zip-plugins || BLEDY+=("7-Zip") ;;
+            *:pomiar-bezczynnosci)   # brak nie jest błędem: GNOME go nie potrzebuje
+                if [ "$MP" = apt ]; then apt-get install -y -qq xprintidle; else dnf install -y -q xprintidle; fi >/dev/null 2>&1 \
+                    || napisz "  brak programu xprintidle - wyłączanie po bezczynności zadziała tylko w GNOME" ;;
             apt:zegar)
                 apt-get install -y -qq systemd-timesyncd || BLEDY+=("Synchronizacja zegara (systemd-timesyncd)") ;;
             dnf:zegar)
@@ -565,7 +634,7 @@ Type=Application
 Name=Aktualizuj salę
 Comment=Pobiera paczkę sali szkoleniowej z GitHuba i instaluje ją na nowo (hasło administratora)
 Exec=bash -c "sudo bash $DOCELOWY/instaluj.sh --pobierz; read -p 'Enter zamyka okno'"
-Icon=system-software-update
+Icon=$DOCELOWY/wzorzec/ikona-madkom.png
 Terminal=true
 Categories=System;
 KONIEC
@@ -671,7 +740,7 @@ Type=Application
 Name=Sprzątanie pulpitu
 Comment=Sprzątanie pulpitu po szkoleniu (SalaSzkolen)
 Exec=/bin/bash $DOCELOWY/sprzatanie.sh
-Icon=edit-clear
+Icon=$DOCELOWY/wzorzec/ikona-madkom.png
 Terminal=false
 X-GNOME-Autostart-enabled=true
 X-GNOME-Autostart-Delay=3
@@ -718,6 +787,36 @@ EOF
             systemctl disable --now sala-szkolen-kontrola.timer 2>/dev/null
             systemctl disable sala-szkolen-kontrola.service 2>/dev/null
             rm -f "$USLUGA" "$TIMER"
+        fi
+
+        if [ "${BEZCZYNNOSC_MINUT:-0}" -gt 0 ]; then
+            napisz "Tworzę timer sala-szkolen-bezczynnosc (wyłączenie po $BEZCZYNNOSC_MINUT min bezczynności)"
+            cat > "$USLUGA_BEZCZYNNOSCI" <<EOF
+[Unit]
+Description=SalaSzkolen - aktualizacje i wyłączenie nieużywanego komputera
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $DOCELOWY/instaluj.sh --bezczynnosc
+TimeoutStartSec=4h
+EOF
+            cat > "$TIMER_BEZCZYNNOSCI" <<EOF
+[Unit]
+Description=SalaSzkolen - pomiar bezczynności co 5 minut
+
+[Timer]
+OnActiveSec=5min
+OnUnitInactiveSec=5min
+Unit=sala-szkolen-bezczynnosc.service
+
+[Install]
+WantedBy=timers.target
+EOF
+            systemctl daemon-reload
+            systemctl enable --now sala-szkolen-bezczynnosc.timer >/dev/null 2>&1
+        else
+            systemctl disable --now sala-szkolen-bezczynnosc.timer 2>/dev/null
+            rm -f "$USLUGA_BEZCZYNNOSCI" "$TIMER_BEZCZYNNOSCI"
         fi
 
         if [ -n "${GODZINA_WYLACZENIA:-}" ]; then

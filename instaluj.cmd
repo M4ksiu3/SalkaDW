@@ -4,6 +4,7 @@ rem Kliknij dwukrotnie. Parametry (-Aktualizuj, -Odinstaluj) tylko z wiersza pol
 rem Pliki kopiuje robocopy (nie PowerShell) - niektore antywirusy blokuja PowerShellowi zapis skryptow.
 rem SALA_BEZ_PAUZY=1 (ustawia automatyczna aktualizacja) - bez czekania na klawisz na koncu.
 setlocal
+title Sala szkoleniowa MADKOM
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
@@ -27,7 +28,7 @@ if not exist "%PACZKA%wzorzec\Pliki testowe\" (
 
 echo Kopiuje pliki do %CEL%
 set "BLAD="
-robocopy "%PACZKA%windows" "%CEL%" instaluj.ps1 sprzatanie.ps1 ustawienia.ps1 /R:2 /W:2 /NJH /NJS /NP /NDL >nul
+robocopy "%PACZKA%windows" "%CEL%" instaluj.ps1 sprzatanie.ps1 ustawienia.ps1 bezczynnosc.ps1 klawiatura.ps1 /R:2 /W:2 /NJH /NJS /NP /NDL >nul
 if errorlevel 8 set "BLAD=skrypty"
 robocopy "%PACZKA%wzorzec" "%CEL%\wzorzec" /MIR /R:2 /W:2 /NJH /NJS /NP /NDL >nul
 if errorlevel 8 set "BLAD=%BLAD% wzorzec"

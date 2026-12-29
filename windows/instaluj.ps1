@@ -25,8 +25,11 @@ param(
     [switch]$PoKopiowaniu,  # pliki skopiował już instaluj.cmd (robocopy) - nie kopiujemy ich PowerShellem
     [switch]$Wylacz,        # wieczorem: kontrola, aktualizacje Windows, wyłączenie komputera
     [switch]$Blokady,       # tylko blokada zmian ustawień (zadanie przy logowaniu)
-    [switch]$PobierzPaczke  # skrót "Aktualizuj salę": pobiera i instaluje paczkę, nawet gdy jest aktualna
+    [switch]$PobierzPaczke, # skrót "Aktualizuj salę": pobiera i instaluje paczkę, nawet gdy jest aktualna
+    [switch]$Bezczynnosc,   # jak -Wylacz, ale nie wyłącza, gdy ktoś wrócił do komputera
+    [switch]$BezPaczki      # paczka przed chwilą się zaktualizowała - nie sprawdzaj jej drugi raz
 )
+if ($Bezczynnosc) { $Wylacz = [switch]$true }
 if ($Wylacz -or $Blokady -or $PobierzPaczke) { $Kontrola = [switch]$true }
 $Odchudzony = $false       # ustawia Ustaw-Tryb-Odchudzony
 
@@ -40,6 +43,9 @@ $Logi         = Join-Path $Docelowy 'logi'
 $NazwaZadania = 'SalaSzkolen - kontrola aplikacji'
 $NazwaWylaczania = 'SalaSzkolen - wylaczanie wieczorem'
 $NazwaBlokad = 'SalaSzkolen - blokada ustawien'
+$NazwaPomiaru = 'SalaSzkolen - pomiar bezczynnosci'
+$NazwaBezczynnosci = 'SalaSzkolen - wylaczanie po bezczynnosci'
+$Ikona = Join-Path $Docelowy 'wzorzec\ikona-madkom.ico'
 $SkrotAktualizacji = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Aktualizuj salę.lnk'
 $SkrotAutostartu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp\Sprzątanie pulpitu.lnk'
 
@@ -48,7 +54,9 @@ $FolderSkryptu = $PSScriptRoot
 $FolderPaczki  = Split-Path $FolderSkryptu -Parent
 
 # --- Administrator? ------------------------------------------------------
-$tozsamosc = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+$konto = [Security.Principal.WindowsIdentity]::GetCurrent()
+$JestSystem = $konto.IsSystem
+$tozsamosc = [Security.Principal.WindowsPrincipal]$konto
 if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host 'Ten skrypt trzeba uruchomić jako administrator.' -ForegroundColor Red
     Write-Host 'Kliknij PowerShell prawym przyciskiem > Uruchom jako administrator.'
@@ -58,7 +66,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-29 (14)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-29 (17)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -171,12 +179,26 @@ function Ustaw-Zasady([switch]$UsunWszystkie) {
     foreach ($z in Lista-Zasad) {
         $grupa, $klucz, $nazwa, $wartosc = $z
         $wlaczone = if ($grupa -is [bool]) { $grupa } else { $Ustawienia[$grupa] -eq $true }
-        if (-not $UsunWszystkie -and $wlaczone) {
-            Utworz-Klucz $klucz
-            $typ = if ($wartosc -is [string]) { 'String' } else { 'DWord' }
-            Set-ItemProperty -LiteralPath $klucz -Name $nazwa -Value $wartosc -Type $typ
-        } elseif (Test-Path -LiteralPath $klucz) {
-            Remove-ItemProperty -LiteralPath $klucz -Name $nazwa -ErrorAction SilentlyContinue
+        # Każda zasada osobno: jedna odrzucona przez Windows nie może zatrzymać pozostałych
+        try {
+            if (-not $UsunWszystkie -and $wlaczone) {
+                # Już ustawiona - nie zapisujemy drugi raz
+                $obecna = (Get-ItemProperty -LiteralPath $klucz -Name $nazwa -ErrorAction SilentlyContinue).$nazwa
+                if ($null -ne $obecna -and "$obecna" -ceq "$wartosc") { continue }
+                Utworz-Klucz $klucz
+                $typ = if ($wartosc -is [string]) { 'String' } else { 'DWord' }
+                Set-ItemProperty -LiteralPath $klucz -Name $nazwa -Value $wartosc -Type $typ -ErrorAction Stop
+            } elseif (Test-Path -LiteralPath $klucz) {
+                Remove-ItemProperty -LiteralPath $klucz -Name $nazwa -ErrorAction SilentlyContinue
+            }
+        } catch {
+            if ($klucz -like '*\Policies\Microsoft\Dsh') {
+                # Nowsze Windows 11 same chronią to ustawienie przed skryptami - to nie jest błąd instalacji
+                Napisz 'Widżety: Windows nie pozwala skryptowi ich wyłączyć - pomijam.' 'Yellow'
+            } else {
+                Napisz "Zasada $nazwa ($klucz): $($_.Exception.Message)" 'Yellow'
+                if ($null -ne $Bledy) { $Bledy.Add("Zasada $nazwa - $($_.Exception.Message)") }
+            }
         }
     }
 }
@@ -270,7 +292,7 @@ if ($Odinstaluj) {
     Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $NazwaWylaczania -Confirm:$false -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $NazwaBlokad -Confirm:$false -ErrorAction SilentlyContinue
+    foreach ($n in $NazwaBlokad, $NazwaPomiaru, $NazwaBezczynnosci) { Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue }
     Usun-Blokady
     Ustaw-Zasady -UsunWszystkie
     Remove-ItemProperty -LiteralPath $KluczSkojarzen -Name 'DefaultAssociationsConfiguration' -ErrorAction SilentlyContinue
@@ -318,7 +340,7 @@ if (-not $Kontrola -and -not $PoKopiowaniu) {
     }
     function Kopiuj-Skrypty {   # zwraca $null albo opis błędu
         New-Item -ItemType Directory -Force -Path $Docelowy -ErrorAction Stop | Out-Null
-        foreach ($plik in 'instaluj.ps1', 'sprzatanie.ps1', 'ustawienia.ps1') {
+        foreach ($plik in 'instaluj.ps1', 'sprzatanie.ps1', 'ustawienia.ps1', 'bezczynnosc.ps1', 'klawiatura.ps1') {
             $cel = Join-Path $Docelowy $plik
             $blad = $null
             for ($proba = 1; $proba -le 3; $proba++) {
@@ -412,7 +434,7 @@ if ($Blokady) { Ustaw-Blokady; exit 0 }
 
 if ($Kontrola -and -not $Wylacz -and -not $PobierzPaczke -and -not $Ustawienia.KontrolaPrzyStarcie) { exit 0 }
 
-$NazwaLogu = if ($Wylacz) { 'wylaczanie' } elseif ($PobierzPaczke) { 'aktualizacja-reczna' } elseif ($Kontrola) { 'kontrola' } else { 'instalacja' }
+$NazwaLogu = if ($Bezczynnosc) { 'bezczynnosc' } elseif ($Wylacz) { 'wylaczanie' } elseif ($PobierzPaczke) { 'aktualizacja-reczna' } elseif ($Kontrola) { 'kontrola' } else { 'instalacja' }
 Start-Transcript -Path (Join-Path $Logi "$NazwaLogu-$(Get-Date -Format 'yyyyMMdd-HHmmss').log") | Out-Null
 # Stare logi (powyżej 30) kasujemy
 Get-ChildItem $Logi -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -490,6 +512,81 @@ function Czekaj-Na-Internet([string]$serwer = 'pliki.ezdrp.eadministracja.nask.p
     return $false
 }
 
+# --- Punkt przywracania Windows (przed aktualizacją, najwyżej jeden dziennie) -------
+function Utworz-Punkt-Przywracania {
+    if (-not $Ustawienia.PunktPrzywracania) { return }
+    try {
+        $wolne = Wolne-Miejsce
+        if ($wolne -lt [double]$Ustawienia.MinWolneGB + 5) {
+            Napisz "Punkt przywracania: pomijam, za mało miejsca na dysku ($([math]::Round($wolne, 1)) GB)." 'Yellow'; return
+        }
+        Enable-ComputerRestore -Drive "$($env:SystemDrive)\" -ErrorAction Stop
+        $dzisiaj = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Where-Object {
+            $_.Description -like 'SalaSzkolen*' -and [Management.ManagementDateTimeConverter]::ToDateTime($_.CreationTime).Date -eq (Get-Date).Date }
+        if ($dzisiaj) { return }
+        Uruchom-Program 'vssadmin.exe' @('Resize', 'ShadowStorage', "/For=$($env:SystemDrive)", "/On=$($env:SystemDrive)", '/MaxSize=5GB') | Out-Null
+        # Windows domyślnie pozwala na jeden punkt na dobę (liczy też cudze) - na chwilę zdejmujemy limit
+        $klucz = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+        $stary = (Get-ItemProperty -LiteralPath $klucz -ErrorAction SilentlyContinue).SystemRestorePointCreationFrequency
+        Set-ItemProperty -LiteralPath $klucz -Name 'SystemRestorePointCreationFrequency' -Value 0 -Type DWord
+        try { Checkpoint-Computer -Description 'SalaSzkolen - przed aktualizacją' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop }
+        finally {
+            if ($null -ne $stary) { Set-ItemProperty -LiteralPath $klucz -Name 'SystemRestorePointCreationFrequency' -Value $stary -Type DWord }
+            else { Remove-ItemProperty -LiteralPath $klucz -Name 'SystemRestorePointCreationFrequency' -ErrorAction SilentlyContinue }
+        }
+        Napisz 'Punkt przywracania: utworzony.' 'Green'
+    } catch { Napisz "Punkt przywracania: nie udało się utworzyć - $($_.Exception.Message)" 'Yellow' }
+}
+
+# --- Nowe wersje programów (tylko przed wyłączeniem) ---------------------------------
+# Chrome, Edge i Acrobat aktualizują się same. NASK Desk i QuickScan: instaluj.ps1 -Aktualizuj
+# (muszą pasować do wersji EZD RP).
+function Wersja3([string]$tekst) {   # "26.8.3.2" -> 26.8.3, "26.01" -> 26.1.0
+    $m = [regex]::Match($tekst, '^(\d+)(?:\.(\d+))?(?:\.(\d+))?')
+    if (-not $m.Success) { return [version]'0.0.0' }
+    [version]('{0}.{1}.{2}' -f $m.Groups[1].Value, [int]('0' + $m.Groups[2].Value), [int]('0' + $m.Groups[3].Value))
+}
+function Wersja-Zainstalowana([string]$wzor) {
+    Zainstalowane $wzor | ForEach-Object { Wersja3 $_.DisplayVersion } | Sort-Object -Descending | Select-Object -First 1
+}
+function Nieaktualne-Programy {
+    $sprawdz = [ordered]@{
+        'LibreOffice' = @('InstalujLibreOffice', 'soffice*', { Wersja-Zainstalowana 'LibreOffice*' },
+                          { Wersja3 (Najnowsza-Wersja $Adresy.LibreOffice 'href="(\d+\.\d+\.\d+)/"') })
+        # OpenOffice 4.1.17 zapisuje się w systemie jako 4.117.x
+        'OpenOffice'  = @('InstalujOpenOffice', 'soffice*',
+                          { Zainstalowane '*OpenOffice*' | Where-Object { $_.DisplayVersion -match '^4\.(\d)(\d\d)\.' } |
+                                ForEach-Object { [version]"4.$([int]$Matches[1]).$([int]$Matches[2])" } | Sort-Object -Descending | Select-Object -First 1 },
+                          { Wersja3 (Najnowsza-Wersja $Adresy.OpenOffice 'href="(4\.\d+\.\d+)/"') })
+        'Firefox'     = @('InstalujFirefox', 'firefox',
+                          { $exe = $sciezkiFirefox | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($exe) { Wersja3 (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } },
+                          { Wersja3 (Invoke-RestMethod -Uri $Adresy.FirefoxWersja -UseBasicParsing -TimeoutSec 60).LATEST_FIREFOX_VERSION })
+        '7-Zip'       = @('Instaluj7Zip', '7zFM', { Wersja-Zainstalowana '7-Zip*' },
+                          { Wersja3 (Invoke-RestMethod -Uri $Adresy.SiedemZip -UserAgent 'SalaSzkolen' -UseBasicParsing -TimeoutSec 60).tag_name })
+        'DotNet'      = @('InstalujDotNet', 'QuickScan*',
+                          { Get-ChildItem "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDesktop.App\10.*" -ErrorAction SilentlyContinue |
+                                ForEach-Object { Wersja3 $_.Name } | Sort-Object -Descending | Select-Object -First 1 },
+                          { Wersja3 "$(Invoke-RestMethod -Uri $Adresy.DotNetWersja -UseBasicParsing -TimeoutSec 60)".Trim() })
+    }
+    foreach ($nazwa in $sprawdz.Keys) {
+        $przelacznik, $proces, $obecnaWersja, $nowaWersja = $sprawdz[$nazwa]
+        if (-not $Ustawienia[$przelacznik]) { continue }
+        try {
+            $mam = & $obecnaWersja
+            if (-not $mam) { continue }          # niezainstalowany - zajmie się nim zwykła kontrola
+            $jest = & $nowaWersja
+            if ($jest -le $mam) { continue }
+            if (Get-Process -Name $proces -ErrorAction SilentlyContinue) {
+                Napisz "Nowa wersja: $nazwa $jest (jest $mam) - program jest otwarty, zaktualizuję następnym razem." 'Yellow'
+                continue
+            }
+            Napisz "Nowa wersja: $nazwa $jest (jest $mam)" 'Cyan'
+            $nazwa
+        } catch { Napisz "Nie udało się sprawdzić wersji $nazwa - $($_.Exception.Message)" 'Yellow' }
+    }
+}
+
 # --- Automatyczna aktualizacja (tylko -Kontrola) ---------------------------
 # Porównuje wersja.txt z GitHuba z zainstalowaną. Gdy jest nowsza paczka: pobiera ją,
 # rozpakowuje i uruchamia jej instaluj.cmd (bez pauzy na końcu). Zwraca $true, gdy aktualizowała.
@@ -539,6 +636,7 @@ function Sprawdz-Aktualizacje([switch]$Wymus) {   # -Wymus: pobierz też aktualn
         else { Expand-Archive -LiteralPath $zip -DestinationPath $folder -Force }
         $cmd = Join-Path $folder 'SalaSzkolen\instaluj.cmd'
         if (-not (Test-Path -LiteralPath $cmd)) { throw "w paczce nie ma $cmd" }
+        Utworz-Punkt-Przywracania
         $env:SALA_BEZ_PAUZY = '1'
         $log = Join-Path $Logi "aktualizacja-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
         Napisz "Aktualizacja: instaluję nową paczkę (przebieg: $log)" 'Cyan'
@@ -582,8 +680,25 @@ function Aktualizuj-Windows {
         Napisz "Windows Update: BŁĄD - $($_.Exception.Message)" 'Yellow'
     }
 }
+# Czy nadal nikt nie używa komputera? Blokadę trzyma bezczynnosc.ps1 na koncie użytkownika.
+function Nadal-Bezczynny {
+    try { [Threading.Mutex]::OpenExisting('Global\SalaSzkolenBezczynny').Dispose(); return $true }
+    catch [UnauthorizedAccessException] { return $true }
+    catch { return $false }
+}
+function Film-Na-Ekranie {   # odtwarzacz albo pokaz slajdów prosi Windows, żeby nie gasił ekranu
+    (Uruchom-Program 'powercfg.exe' @('/requests')) -match 'DISPLAY:\s*\['
+}
 function Wylacz-Komputer {
-    if ($Ustawienia.AktualizacjeWindows) { Aktualizuj-Windows }
+    if ($Bezczynnosc -and -not (Nadal-Bezczynny)) { Napisz 'Ktoś wrócił do komputera - nie wyłączam.' 'Yellow'; return }
+    if ($Ustawienia.AktualizacjeWindows) { Utworz-Punkt-Przywracania; Aktualizuj-Windows }
+    if ($Bezczynnosc) {
+        if (-not (Nadal-Bezczynny)) { Napisz 'Ktoś wrócił do komputera - nie wyłączam.' 'Yellow'; return }
+        Napisz 'Aktualizacje gotowe, nikt nie używa komputera - wyłączam za 5 min.' 'Cyan'
+        Uruchom-Program 'shutdown.exe' @('/s', '/t', '300', '/d', 'p:0:0',
+            '/c', 'Nikt nie używa komputera: wyłączy się za 5 minut. Aby anulować, rusz myszą.') | Out-Null
+        return
+    }
     $ktos = (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
     $sekundy = if ($ktos) { 600 } else { 60 }
     Napisz "Wyłączam komputer za $($sekundy / 60) min$(if ($ktos) { " (zalogowany: $ktos)" })" 'Cyan'
@@ -592,7 +707,8 @@ function Wylacz-Komputer {
 }
 
 if ($PobierzPaczke) {
-    $zajete = Get-ScheduledTask -TaskName $NazwaZadania, $NazwaWylaczania -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' }
+    try { $Host.UI.RawUI.WindowTitle = 'Aktualizacja sali szkoleniowej - MADKOM' } catch { }
+    $zajete = Get-ScheduledTask -TaskName $NazwaZadania, $NazwaWylaczania, $NazwaBezczynnosci -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' }
     if ($zajete) {
         Napisz 'Komputer właśnie sam sprawdza aplikacje i aktualizacje. Spróbuj ponownie za kilkanaście minut.' 'Yellow'
     } elseif (-not (Sprawdz-Aktualizacje -Wymus)) {
@@ -602,11 +718,23 @@ if ($PobierzPaczke) {
     Read-Host 'Naciśnij Enter, aby zamknąć okno' | Out-Null
     exit 0
 }
-if ($Kontrola -and $Ustawienia.AutoAktualizacja) {
+if ($Bezczynnosc -and -not $BezPaczki) {
+    $powod = ''
+    if (Film-Na-Ekranie) { $powod = 'na ekranie jest film albo prezentacja' }
+    elseif ((Get-ScheduledTask -TaskName $NazwaWylaczania -ErrorAction SilentlyContinue).State -eq 'Running') { $powod = 'trwa już wyłączanie wieczorne' }
+    if ($powod) { Napisz "Bezczynność: nic nie robię - $powod."; Stop-Transcript | Out-Null; exit 0 }
+    # Trwa zwykła kontrola - czekamy, aż skończy (najwyżej godzinę)
+    for ($i = 0; $i -lt 120 -and (Get-ScheduledTask -TaskName $NazwaZadania -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) { Start-Sleep -Seconds 30 }
+}
+if ($Kontrola -and $Ustawienia.AutoAktualizacja -and -not $BezPaczki) {
     if (Sprawdz-Aktualizacje) {
         # Nowa paczka zainstalowała się w całości (z brakującymi aplikacjami) - kontrola zrobiona
-        if ($Wylacz) { Wylacz-Komputer }
         Stop-Transcript | Out-Null
+        if ($Wylacz) {   # resztę (nowe wersje programów, Windows Update, wyłączenie) robi już nowy skrypt
+            $dalej = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Docelowy 'instaluj.ps1'), '-Wylacz', '-BezPaczki')
+            if ($Bezczynnosc) { $dalej += '-Bezczynnosc' }
+            & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" @dalej
+        }
         exit 0
     }
 }
@@ -675,6 +803,11 @@ if ($Ustawienia.Instaluj7Zip        -and -not $jest7Zip)                  { $doZ
 if ($Ustawienia.InstalujSygnatura) {
     if (-not $msiSygnatura) { $Bledy.Add('Madkom Sygnatura - brak instalatora MadkomSygnaturaSetup-v*.msi w folderze aplikacje paczki') }
     elseif (-not $jestSygnatura) { $doZrobienia += 'Sygnatura' }
+}
+
+if ($Wylacz -and $Ustawienia.AktualizacjeProgramow -and (Czekaj-Na-Internet 'github.com')) {
+    $nowsze = @(Nieaktualne-Programy | Where-Object { $_ -notin $doZrobienia })
+    if ($nowsze.Count) { Utworz-Punkt-Przywracania; $doZrobienia += $nowsze }
 }
 
 if ($doZrobienia.Count -eq 0) {
@@ -858,7 +991,7 @@ if ($Ustawienia.SkrotAktualizacji) {
         $lnk.TargetPath   = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
         $lnk.Arguments    = "-NoProfile -ExecutionPolicy Bypass -File `"$Docelowy\instaluj.ps1`" -PobierzPaczke"
         $lnk.Description  = 'Pobiera paczkę sali szkoleniowej z GitHuba i instaluje ją na nowo (administrator)'
-        $lnk.IconLocation = "$env:WINDIR\System32\shell32.dll,238"
+        $lnk.IconLocation = "$Ikona,0"
         $lnk.Save()
         # Bit "Uruchom jako administrator" w nagłówku pliku .lnk
         $bajty = [IO.File]::ReadAllBytes($SkrotAktualizacji)
@@ -894,6 +1027,17 @@ if ($Ustawienia.UstawieniaRegionalne -and $Ustawienia.StrefaCzasowa) {
             Napisz "Strefa czasowa: $($Ustawienia.StrefaCzasowa)" 'Cyan'
         }
     } catch { $Bledy.Add("Strefa czasowa - $($_.Exception.Message)") }
+}
+
+# --- Klawiatura: ekran logowania i konto, na którym działa instalacja --------------
+# Układ z ekranu logowania przechodzi do sesji użytkownika, więc też musi być dobry.
+if ($Ustawienia.UstawieniaRegionalne) {
+    try {
+        . (Join-Path $Docelowy 'klawiatura.ps1')
+        $uklad = if ($Ustawienia.UkladKlawiatury) { $Ustawienia.UkladKlawiatury } else { '0415:00000415' }
+        if (Uklad-W-Rejestrze 'Registry::HKEY_USERS\.DEFAULT' $uklad) { Napisz "Klawiatura na ekranie logowania: poprawiona ($uklad)." 'Cyan' }
+        if (-not $JestSystem -and $Ustawienia.KontaPominiete -notcontains $env:USERNAME) { Napisz (Ustaw-Klawiature $uklad) 'Cyan' }
+    } catch { $Bledy.Add("Klawiatura - $($_.Exception.Message)") }
 }
 
 # --- Zegar: synchronizacja z serwerami czasu -----------------------------------
@@ -1060,7 +1204,7 @@ if (-not $Kontrola) {
     $lnk.Arguments   = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Docelowy\sprzatanie.ps1`""
     $lnk.WindowStyle = 7          # zminimalizowane
     $lnk.Description = 'Sprzątanie pulpitu po szkoleniu'
-    $lnk.IconLocation = "$env:WINDIR\System32\imageres.dll,54"
+    $lnk.IconLocation = "$Ikona,0"
     $lnk.Save()
 
     if ($Ustawienia.KontrolaPrzyStarcie) {
@@ -1083,6 +1227,32 @@ if (-not $Kontrola) {
             -Description 'Sala szkoleniowa: doinstalowuje brakujące aplikacje, przywraca ustawienia i pobiera nową paczkę (automatyczna aktualizacja).' | Out-Null
     } else {
         Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
+    }
+
+    if ([int]$Ustawienia.BezczynnoscMinut -gt 0) {
+        Napisz "Tworzę zadania wyłączania po $($Ustawienia.BezczynnoscMinut) min bezczynności" 'Cyan'
+        $akcja = New-ScheduledTaskAction -Execute 'powershell.exe' `
+                 -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Docelowy\instaluj.ps1`" -Bezczynnosc"
+        $konto = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $opcje = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 4)
+        Register-ScheduledTask -TaskName $NazwaBezczynnosci -Action $akcja -Principal $konto -Settings $opcje -Force `
+            -Description 'Sala szkoleniowa: aktualizacje i wyłączenie nieużywanego komputera. Uruchamia je pomiar bezczynności.' | Out-Null
+        # Zwykły użytkownik może to zadanie uruchomić (nie zmienić) - pomiar działa na jego koncie
+        $harmonogram = New-Object -ComObject Schedule.Service
+        $harmonogram.Connect()
+        $harmonogram.GetFolder('\').GetTask($NazwaBezczynnosci).SetSecurityDescriptor('D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;BU)', 0)
+
+        # conhost --headless: bez okna migającego co 5 minut
+        $akcja = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" `
+                 -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$Docelowy\bezczynnosc.ps1`""
+        $wyzwalacz = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
+        $konto = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+        $opcje = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew `
+                 -ExecutionTimeLimit (New-TimeSpan -Hours 5)
+        Register-ScheduledTask -TaskName $NazwaPomiaru -Action $akcja -Trigger $wyzwalacz -Principal $konto -Settings $opcje -Force `
+            -Description 'Sala szkoleniowa: co 5 minut sprawdza, czy ktoś używa komputera.' | Out-Null
+    } else {
+        foreach ($n in $NazwaPomiaru, $NazwaBezczynnosci) { Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue }
     }
 
     # Zadanie zostaje też przy wyłączonej blokadzie - wtedy przy logowaniu zdejmuje zasady z kont

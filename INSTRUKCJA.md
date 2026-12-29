@@ -87,6 +87,33 @@ Skrypt niczego nie odinstalowuje. Jeśli na słabym komputerze są już trzy prz
 
 Przed każdą aplikacją skrypt sprawdza wolne miejsce. Jeśli po instalacji zostałoby mniej niż 5 GB (`MinWolneGB`, Linux: `MIN_WOLNE_GB`), pomija ją i wypisuje na końcu na liście błędów. Spróbuje ponownie przy następnej kontroli.
 
+## Wyłączanie po bezczynności
+
+Gdy przez 120 minut nikt nie ruszy myszą ani klawiaturą (`BezczynnoscMinut`, Linux: `BEZCZYNNOSC_MINUT`):
+
+1. Komputer pobiera nową paczkę, nowe wersje programów i aktualizacje Windows.
+2. Gdy wszystko się zainstaluje, pokazuje komunikat i po 5 minutach się wyłącza.
+3. Ruch myszy w dowolnym momencie anuluje wyłączenie. Rozpoczęta instalacja dokończy się w tle.
+
+- **Niezapisane dokumenty przepadają**, tak jak przy wyłączaniu wieczorem.
+- W Windows komputer nie wyłączy się podczas filmu ani pokazu slajdów.
+- Nie dotyczy kont z `KontaPominiete` ani ekranu logowania, na którym nikt nie jest zalogowany.
+- Komputer włączony rano i nieużywany też się wyłączy. Gdy sala ma czekać na późniejsze zajęcia, zwiększ limit albo wpisz `0`.
+- Linux: działa w GNOME i na pulpitach X11. Filmu nie wykrywa.
+
+## Nowe wersje programów
+
+Przed wyłączeniem skrypt aktualizuje LibreOffice, OpenOffice, Firefoksa, 7-Zip i .NET (`AktualizacjeProgramow`). Otwarty program pomija do następnego razu. Chrome, Edge i Acrobat aktualizują się same. NASK Desk i QuickScan muszą pasować do wersji EZD RP, więc aktualizuje się je ręcznie (`-Aktualizuj`). Linux: programy aktualizuje system (`apt-get upgrade` / `dnf upgrade`), oprócz OpenOffice.
+
+## Punkt przywracania: cofnięcie nieudanej aktualizacji
+
+Przed aktualizacją skrypt tworzy punkt przywracania Windows „SalaSzkolen - przed aktualizacją”, najwyżej jeden dziennie (`PunktPrzywracania`). Pomija go, gdy na dysku jest mniej niż 10 GB wolnego miejsca. Windows trzyma punkty najwyżej do 5 GB i najstarsze kasuje.
+
+1. Najpierw wyłącz zadanie „SalaSzkolen - kontrola aplikacji” albo cofnij złą zmianę na GitHubie. Inaczej komputer pobierze ją ponownie.
+2. Win+R, wpisz `rstrui`, wybierz punkt „SalaSzkolen - przed aktualizacją”.
+
+Punkt cofa programy i ustawienia Windows, a nie dokumenty. Linux: punkt tworzy Timeshift, jeśli jest zainstalowany i skonfigurowany.
+
 ## Skrót „Aktualizuj salę”
 
 W prawym górnym rogu pulpitu jest skrót **Aktualizuj salę**. Pobiera paczkę z GitHuba na nowo i ją instaluje, nawet gdy wersja jest ta sama. Na koncie administratora wystarczy kliknąć **Tak** w oknie „Czy zezwolić…”. Skrypt nie ustawia żadnych haseł, więc na komputerach bez hasła niczego nie trzeba wpisywać. Uczestnik pracujący na takim koncie też może uruchomić ten skrót. Przebieg widać w oknie.
@@ -246,6 +273,7 @@ Ustawienia przeglądarek widać pod adresem `chrome://policy` (Edge: `edge://pol
 | Sprzątanie pulpitu | **Menedżer zadań → Aplikacje autostartu → „Sprzątanie pulpitu” → Wyłącz** (wpis może się nazywać „Windows PowerShell”) | Ustawienia → Sesja i uruchamianie (XFCE) / Aplikacje startowe → odznacz „Sprzątanie pulpitu” |
 | Kontrola aplikacji i aktualizacja (przy starcie i o 7:00) | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Wyłącz | `sudo systemctl disable sala-szkolen-kontrola sala-szkolen-kontrola.timer` |
 | Wyłączanie wieczorem | Harmonogram zadań → „SalaSzkolen - wylaczanie wieczorem” → Wyłącz | `sudo systemctl disable --now sala-szkolen-wylaczanie.timer` |
+| Wyłączanie po bezczynności | Harmonogram zadań → „SalaSzkolen - pomiar bezczynnosci” → Wyłącz | `sudo systemctl disable --now sala-szkolen-bezczynnosc.timer` |
 | Sama automatyczna aktualizacja | `AutoAktualizacja = $false` | `AUTO_AKTUALIZACJA=0` |
 | Aktualizacja od razu, bez czekania | skrót „Aktualizuj salę” na pulpicie | skrót „Aktualizuj salę” albo `sudo bash /opt/sala-szkolen/instaluj.sh --pobierz` |
 
@@ -271,6 +299,8 @@ Linux (`linux/ustawienia.conf`): `"SIDAS - szkolenie|https://adres-systemu"` w `
 **Zegar dalej się rozjeżdża.** Sprawdź w PowerShell jako administrator `w32tm /query /status` (pole „Źródło” powinno wskazywać serwer czasu). Jeśli sieć blokuje serwery GUM, wpisz w `SerweryCzasu` serwer czasu z firmowej sieci.
 
 **Zajęcia trwają po 20:00.** Ustaw późniejszą `GodzinaWylaczenia` albo anuluj wyłączenie: Win+R, `shutdown /a`.
+
+**Klawiatura pisze Z zamiast Y (QWERTZ).** Kliknij „Aktualizuj salę”: układ przełączy się od razu. Jeśli wróci, zajrzyj do `%LOCALAPPDATA%\SalaSzkolen\sprzatanie.log`. Linia „Klawiatura” powinna mieć `0415:00000415` i `aktywny 0x04150415`. Konta z `KontaPominiete` skrypt pomija: tam układ zmień ręcznie w Ustawieniach → Czas i język → Język i region.
 
 **Uczestnicy mają mieć angielską klawiaturę.** Ustaw `UkladKlawiatury = '0409:00000409'` (Linux: `UKLAD_KLAWIATURY="us"`) albo `UstawieniaRegionalne = $false`.
 
@@ -311,6 +341,7 @@ Linux: `sudo bash /opt/sala-szkolen/instaluj.sh --odinstaluj`. Aplikacje zostaj�
 
 ## Ograniczenia
 
+- Nowsze wersje Windows 11 nie pozwalają skryptom wyłączyć widżetów. Skrypt wypisuje wtedy ostrzeżenie i ustawia pozostałe zasady. Widżety wyłączysz ręcznie: Ustawienia → Personalizacja → Pasek zadań (na koncie objętym blokadą: prawy przycisk na pasku zadań → Ustawienia paska zadań).
 - **NASK Desk i QuickScan działają tylko w Windows.** NASK nie wydaje wersji na Linuksa. Na Linuksie instalują się przeglądarki i Madkom Sygnatura, a EZD RP działa w przeglądarce bez skanowania.
 - NASK zaleca do NASK Desk **Windows 11 64-bit i Microsoft Office 2021**. Office trzeba zainstalować samemu, bo wymaga licencji.
 - QuickScan potrzebuje skanera **TWAIN** z oryginalnym sterownikiem producenta. Sterownika skrypt nie instaluje.

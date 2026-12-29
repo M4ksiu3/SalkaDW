@@ -127,6 +127,18 @@ $Ustawienia = @{
     # Wyłączony o tej godzinie komputer niczego nie nadrabia rano.  '' = nie wyłączać.
     GodzinaWylaczenia   = '20:00'
     AktualizacjeWindows = $true    # instalować aktualizacje Windows przed wyłączeniem
+    # Przed wyłączeniem aktualizować też LibreOffice, OpenOffice, Firefox, 7-Zip i .NET.
+    # Program, który jest akurat otwarty, zaktualizuje się następnym razem.
+    AktualizacjeProgramow = $true
+
+    # Bezczynność: po tylu minutach bez ruchu myszy i klawiatury komputer pobiera i instaluje
+    # aktualizacje (jak wieczorem), a dopiero potem się wyłącza. Ruch myszy anuluje wyłączenie.
+    # Niezapisane dokumenty przepadają. Nie dotyczy kont z KontaPominiete.  0 = nie wyłączać.
+    BezczynnoscMinut    = 120
+
+    # Punkt przywracania Windows przed aktualizacją, najwyżej jeden dziennie (do 5 GB na C:).
+    # Przywracanie: Win+R, rstrui
+    PunktPrzywracania   = $true
 
     # --- Aplikacje do zainstalowania -------------------------------
     InstalujFirefox     = $true
@@ -201,6 +213,8 @@ $Adresy = @{
     OpenOffice  = 'https://archive.apache.org/dist/openoffice/'
     AcrobatWersja = 'https://rdc.adobe.io/reader/products?lang=mui&site=enterprise&os=Windows%2011&api_key=dc-get-adobereader-cdn'
     Acrobat       = 'https://ardownload2.adobe.com/pub/adobe/acrobat/win/AcrobatDC/'
+    FirefoxWersja = 'https://product-details.mozilla.org/1.0/firefox_versions.json'
+    DotNetWersja  = 'https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0/latest.version'
     SiedemZip     = 'https://api.github.com/repos/ip7z/7zip/releases/latest'
     SiedemZipStrona = 'https://www.7-zip.org/download.html'
     # Skąd automatyczna aktualizacja pobiera paczkę (folder z SalaSzkolen.zip i wersja.txt)
