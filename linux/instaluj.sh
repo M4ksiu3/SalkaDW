@@ -618,6 +618,32 @@ EOF
     done
 fi
 
+# --- Tryb odchudzony: odinstalowanie zbędnych programów -------------------------
+# Po instalacji, żeby zamienniki (LibreOffice, wybrana przeglądarka) były już na miejscu
+usun_zbedne() {
+    [ "$ODCHUDZONY" = 1 ] && [ "${ODCHUDZONY_ODINSTALUJ:-0}" = 1 ] && [ -n "$MP" ] || return 0
+    local usun=() pakiety=() p jest=0
+    { [ "$INSTALUJ_FIREFOX" = 1 ] && { command -v firefox || command -v firefox-esr; } >/dev/null 2>&1; } && jest=1
+    { [ "$INSTALUJ_CHROME" = 1 ] && command -v google-chrome >/dev/null 2>&1; } && jest=1
+    { [ "$INSTALUJ_EDGE" = 1 ] && command -v microsoft-edge >/dev/null 2>&1; } && jest=1
+    if [ "$jest" = 1 ]; then
+        [ "$INSTALUJ_CHROME" != 1 ] && command -v google-chrome >/dev/null 2>&1 && ! pgrep -x chrome >/dev/null && usun+=(google-chrome-stable)
+        [ "$INSTALUJ_EDGE" != 1 ] && command -v microsoft-edge >/dev/null 2>&1 && ! pgrep -x msedge >/dev/null && usun+=(microsoft-edge-stable)
+    fi
+    if [[ " ${ODCHUDZONY_POMIJA:-} " == *" OPENOFFICE "* ]] && [ -d /opt/openoffice4 ] && command -v libreoffice >/dev/null 2>&1 \
+       && ! pgrep -f '^/opt/openoffice4/' >/dev/null; then
+        if [ "$MP" = apt ]; then mapfile -t pakiety < <(dpkg-query -W -f '${db:Status-Status} ${Package}\n' 'openoffice*' 2>/dev/null | sed -n 's/^installed //p')
+        else mapfile -t pakiety < <(rpm -qa --qf '%{NAME}\n' 'openoffice*'); fi
+        usun+=("${pakiety[@]}")
+    fi
+    [ ${#usun[@]} -gt 0 ] || return 0
+    punkt_przywracania
+    napisz "Odinstalowuję zbędne programy: ${usun[*]}"
+    if [ "$MP" = apt ]; then apt-get remove -y -qq "${usun[@]}" >/dev/null; else dnf remove -y -q "${usun[@]}" >/dev/null; fi \
+        || BLEDY+=("Odinstalowanie zbędnych programów: ${usun[*]}")
+}
+usun_zbedne
+
 # =====================================================================
 #  3. Ustawienia systemu (przy instalacji i każdej kontroli)
 # =====================================================================

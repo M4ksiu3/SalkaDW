@@ -81,7 +81,13 @@ Program wyłączony z autostartu włączysz z powrotem w Menedżerze zadań, ale
 
 Ustawienia Windows: `TrybOdchudzony` (`'auto'`, `$true`, `$false`), `OdchudzonyDoGB`, `OdchudzonyDyskGB`, `OdchudzonyPrzegladarka`, `OdchudzonyPomija`. Linux: `TRYB_ODCHUDZONY` (`auto`, `1`, `0`), `ODCHUDZONY_DO_GB`, `ODCHUDZONY_DYSK_GB`, `ODCHUDZONY_PRZEGLADARKA`, `ODCHUDZONY_POMIJA`. Dla jednego komputera wpisz je w pliku ustawień lokalnych.
 
-Skrypt niczego nie odinstalowuje. Jeśli na słabym komputerze są już trzy przeglądarki albo OpenOffice, usuń je ręcznie. Kontrola nie zainstaluje ich ponownie.
+**Odinstalowanie zbędnych programów** (`OdchudzonyOdinstaluj`, Linux: `ODCHUDZONY_ODINSTALUJ`). Na słabym komputerze skrypt usuwa też to, co było zainstalowane wcześniej:
+
+- **Chrome i Firefox**, jeśli jest wybrana przeglądarka (Edge). Linux: Chrome i Edge, a Firefox zostaje.
+- **OpenOffice**, jeśli jest LibreOffice.
+- **Acrobat Reader**. PDF otwiera wtedy Edge. Płatny Acrobat zostaje.
+
+Otwarty program usunie następnym razem. Przed usuwaniem tworzy punkt przywracania. Historia i zakładki z usuniętych przeglądarek zostają na dysku i wrócą po ponownej instalacji. Żeby na jednym komputerze niczego nie usuwać, wpisz w `ustawienia-lokalne.ps1`: `$Ustawienia.OdchudzonyOdinstaluj = $false`.
 
 ## Miejsce na dysku
 

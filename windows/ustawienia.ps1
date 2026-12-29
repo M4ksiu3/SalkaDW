@@ -158,13 +158,16 @@ $Ustawienia = @{
     # albo dysk systemowy (partycja C:) ma najwyżej OdchudzonyDyskGB GB.
     # $true = zawsze, $false = nigdy. Instaluje się wtedy tylko jedna przeglądarka
     # (OdchudzonyPrzegladarka) i pomijane są aplikacje z listy OdchudzonyPomija.
-    # Programów, które już są na komputerze, skrypt nie odinstalowuje.
     TrybOdchudzony      = 'auto'
     OdchudzonyDoGB      = 4
     OdchudzonyDyskGB    = 64                                 # 0 = nie patrz na dysk
     OdchudzonyPrzegladarka = 'Edge'                          # 'Edge' (jest już w Windows), 'Chrome' albo 'Firefox'
     # Możliwe: 'OpenOffice', 'Acrobat', 'LibreOffice', 'DotNet', 'NaskDesk', 'QuickScan', 'Sygnatura', '7Zip'
     OdchudzonyPomija    = @('OpenOffice', 'Acrobat')         # PDF otwiera wtedy przeglądarka
+    # Odinstalować w trybie odchudzonym to, co już jest, a jest zbędne: pozostałe przeglądarki
+    # oraz OpenOffice i Acrobat Reader, jeśli są na liście OdchudzonyPomija. OpenOffice znika tylko,
+    # gdy jest LibreOffice, przeglądarki - gdy jest wybrana. Edge i płatny Acrobat zawsze zostają.
+    OdchudzonyOdinstaluj = $true
     # Oszczędzanie w trybie odchudzonym: bez animacji i przezroczystości, usypianie
     # nieużywanych kart (Edge, Chrome) i wyłączenie z autostartu programów z listy.
     # Program wyłączony z autostartu dalej działa, tylko nie uruchamia się sam.

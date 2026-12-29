@@ -66,7 +66,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-29 (17)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-29 (18)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -485,6 +485,53 @@ function Odinstaluj-Msi($wpis) {
     } else {
         $Bledy.Add("Odinstaluj ręcznie: $($wpis.DisplayName) (nie jest pakietem MSI)")
     }
+}
+
+# --- Tryb odchudzony: odinstalowanie zbędnych programów -------------------------------
+function Zbedne-Programy {   # nazwy programów do usunięcia
+    if (-not $Odchudzony -or -not $Ustawienia.OdchudzonyOdinstaluj) { return }
+    $jestWybrana = ($Ustawienia.InstalujEdge -and (Istnieje $sciezkiEdge)) -or
+                   ($Ustawienia.InstalujChrome -and (Istnieje $sciezkiChrome)) -or
+                   ($Ustawienia.InstalujFirefox -and (Istnieje $sciezkiFirefox))
+    if ($jestWybrana) {
+        if (-not $Ustawienia.InstalujChrome  -and (Istnieje $sciezkiChrome))  { 'Chrome' }
+        if (-not $Ustawienia.InstalujFirefox -and (Istnieje $sciezkiFirefox)) { 'Firefox' }
+    }
+    if ($Ustawienia.OdchudzonyPomija -contains 'OpenOffice' -and (Zainstalowane '*OpenOffice*') -and (Zainstalowane 'LibreOffice*')) { 'OpenOffice' }
+    if ($Ustawienia.OdchudzonyPomija -contains 'Acrobat' -and (Wpis-Readera)) { 'Acrobat' }
+}
+function Wpis-Readera {
+    # Darmowy Reader 64-bit i płatny Acrobat mają tę samą nazwę - rozróżnia je SCAPackageLevel (1 = Reader)
+    $poziom = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Adobe\Adobe Acrobat\DC\Installer' -ErrorAction SilentlyContinue).SCAPackageLevel
+    Zainstalowane 'Adobe Acrobat*' | Where-Object { $_.DisplayName -like '*Reader*' -or ($_.DisplayName -like '*64-bit*' -and $poziom -eq 1) }
+}
+function Odinstaluj-Program([string]$nazwa) {
+    $proces, $wpisy = switch ($nazwa) {
+        'Chrome'     { 'chrome',   @(Zainstalowane 'Google Chrome') }
+        'Firefox'    { 'firefox',  @(Zainstalowane 'Mozilla Firefox*') }
+        'OpenOffice' { 'soffice*', @(Zainstalowane '*OpenOffice*') }
+        'Acrobat'    { 'Acro*',    @(Wpis-Readera) }
+    }
+    if (Get-Process -Name $proces -ErrorAction SilentlyContinue) {
+        Napisz "Zbędny program: $nazwa jest otwarty - usunę go następnym razem." 'Yellow'; return
+    }
+    foreach ($w in $wpisy) {
+        Napisz "Odinstalowuję zbędny program: $($w.DisplayName)" 'Cyan'
+        if ($w.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') {
+            $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/x', $w.PSChildName, '/qn', '/norestart' -Wait -PassThru
+            if ($p.ExitCode -notin 0, 1605, 1641, 3010) { $Bledy.Add("$nazwa - odinstalowanie, msiexec zwrócił kod $($p.ExitCode)") }
+        } elseif ($nazwa -in 'Chrome', 'Firefox' -and "$($w.UninstallString)" -match '^"?([^"]+?\.exe)"?') {
+            $argumenty = if ($nazwa -eq 'Firefox') { @('/S') } else { @('--uninstall', '--system-level', '--force-uninstall') }
+            Start-Process -FilePath $Matches[1] -ArgumentList $argumenty -Wait | Out-Null
+        } else {
+            $Bledy.Add("$nazwa - odinstaluj ręcznie ($($w.DisplayName))")
+        }
+    }
+    # Deinstalator Firefoksa kończy pracę w tle - czekamy najwyżej 2 minuty
+    $pliki = switch ($nazwa) { 'Chrome' { $sciezkiChrome } 'Firefox' { $sciezkiFirefox } }
+    for ($i = 0; $pliki -and $i -lt 24 -and (Istnieje $pliki); $i++) { Start-Sleep -Seconds 5 }
+    if ($pliki -and (Istnieje $pliki)) { $Bledy.Add("$nazwa - nie udało się odinstalować") }
+    else { Napisz "  $nazwa - koniec odinstalowania." 'Green' }
 }
 
 function Rozpakuj-Msi([string]$zip, [string]$folder) {
@@ -960,6 +1007,15 @@ foreach ($co in $doZrobienia) {
 }
 Remove-Item -LiteralPath $Pobrane -Recurse -Force -ErrorAction SilentlyContinue
 
+# Po instalacji, żeby zamienniki (LibreOffice, wybrana przeglądarka) były już na miejscu
+$zbedne = @(Zbedne-Programy)
+if ($zbedne.Count) {
+    Utworz-Punkt-Przywracania
+    foreach ($co in $zbedne) {
+        try { Odinstaluj-Program $co } catch { $Bledy.Add("$co - odinstalowanie: $($_.Exception.Message)") }
+    }
+}
+
 # =====================================================================
 #  4. Pulpit publiczny i Edge (żeby instalatory nie dokładały ikon)
 # =====================================================================
@@ -1169,11 +1225,12 @@ if ($Ustawienia.DomyslneProgramy) {
     if (-not (Test-Path 'HKLM:\SOFTWARE\Classes\Word.Application'))       { foreach ($r in '.doc', '.docx', '.rtf') { $mapa[$r] = 'LibreOffice*' } }
     if (-not (Test-Path 'HKLM:\SOFTWARE\Classes\Excel.Application'))      { foreach ($r in '.xls', '.xlsx') { $mapa[$r] = 'LibreOffice*' } }
     if (-not (Test-Path 'HKLM:\SOFTWARE\Classes\PowerPoint.Application')) { foreach ($r in '.ppt', '.pptx') { $mapa[$r] = 'LibreOffice*' } }
-    $mapa['.pdf'] = 'Acro*'
+    # Bez Acrobata PDF otwiera Edge
+    $mapa['.pdf'] = if (Zainstalowane 'Adobe Acrobat*') { 'Acro*' } else { 'MSEdgePDF' }
     $wiersze = foreach ($r in $mapa.Keys) {
         $progId = Program-Dla $r $mapa[$r]
         if ($progId) {
-            $aplikacja = if ($mapa[$r] -eq 'Acro*') { 'Adobe Acrobat Reader' } else { 'LibreOffice' }
+            $aplikacja = if ($mapa[$r] -eq 'Acro*') { 'Adobe Acrobat Reader' } elseif ($r -eq '.pdf') { 'Microsoft Edge' } else { 'LibreOffice' }
             "  <Association Identifier=`"$r`" ProgId=`"$progId`" ApplicationName=`"$aplikacja`" />"
         }
     }
