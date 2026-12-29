@@ -53,7 +53,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-22 (12)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-29 (13)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -502,6 +502,25 @@ if ($Kontrola -and $Ustawienia.AutoAktualizacja) {
 # =====================================================================
 #  2. Co trzeba zainstalować?
 # =====================================================================
+# --- Tryb odchudzony: mało pamięci RAM = jedna przeglądarka i mniej aplikacji ---
+function Ustaw-Tryb-Odchudzony {
+    $tryb = "$($Ustawienia.TrybOdchudzony)"
+    if ($tryb -notin 'auto', 'True') { return }
+    $ram = 0
+    try { $ram = [double](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB } catch { }
+    if ($tryb -eq 'auto') {
+        if ($ram -le 0) { Napisz 'Nie udało się odczytać ilości RAM - instaluję pełną wersję.' 'Yellow'; return }
+        # +0,5 GB zapasu: Windows podaje pamięć pomniejszoną albo lekko zaokrągloną
+        if ($ram -gt [double]$Ustawienia.OdchudzonyDoGB + 0.5) { return }
+    }
+    $przegladarka = "$($Ustawienia.OdchudzonyPrzegladarka)"
+    if ($przegladarka -notin 'Edge', 'Chrome', 'Firefox') { $przegladarka = 'Edge' }
+    foreach ($p in 'Edge', 'Chrome', 'Firefox') { $Ustawienia["Instaluj$p"] = ($p -eq $przegladarka) }
+    foreach ($a in $Ustawienia.OdchudzonyPomija) { $Ustawienia["Instaluj$a"] = $false }
+    Napisz "Tryb odchudzony (RAM: $([math]::Round($ram, 1)) GB): przeglądarka $przegladarka, bez: $($Ustawienia.OdchudzonyPomija -join ', ')" 'Cyan'
+}
+Ustaw-Tryb-Odchudzony
+
 $sciezkiFirefox = "$env:ProgramFiles\Mozilla Firefox\firefox.exe", "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe"
 $sciezkiChrome  = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
 $sciezkiEdge    = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"

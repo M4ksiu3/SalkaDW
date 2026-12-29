@@ -102,7 +102,8 @@ $Ustawienia = @{
     # Ustawienia regionalne przywracane przy logowaniu: tylko polska klawiatura
     # (Polski programisty), polski format daty i liczb; strefa czasowa ustawiana przy kontroli.
     UstawieniaRegionalne = $true
-    UkladKlawiatury     = '0415:00010415'                    # Polski (programisty)
+    # Uwaga: 0415:00010415 to "Polski (214)", układ maszynistki z zamienionymi Y i Z.
+    UkladKlawiatury     = '0415:00000415'                    # Polski (programisty)
     StrefaCzasowa       = 'Central European Standard Time'   # Warszawa
 
     # Synchronizacja zegara przy starcie komputera i przy każdej kontroli. Podpis elektroniczny
@@ -136,6 +137,17 @@ $Ustawienia = @{
     InstalujSygnatura   = $true    # Madkom Sygnatura (SIDAS Podpis Elektroniczny) - z paczki, folder aplikacje\
     InstalujAcrobat     = $true    # Adobe Acrobat Reader (darmowy, 64-bit, ok. 800 MB)
     Instaluj7Zip        = $true    # 7-Zip (darmowy, także do użytku firmowego)
+
+    # --- Tryb odchudzony (słabe komputery) --------------------------
+    # 'auto' = włącza się sam, gdy komputer ma najwyżej OdchudzonyDoGB GB pamięci RAM.
+    # $true = zawsze, $false = nigdy. Instaluje się wtedy tylko jedna przeglądarka
+    # (OdchudzonyPrzegladarka) i pomijane są aplikacje z listy OdchudzonyPomija.
+    # Programów, które już są na komputerze, skrypt nie odinstalowuje.
+    TrybOdchudzony      = 'auto'
+    OdchudzonyDoGB      = 4
+    OdchudzonyPrzegladarka = 'Edge'                          # 'Edge' (jest już w Windows), 'Chrome' albo 'Firefox'
+    # Możliwe: 'OpenOffice', 'Acrobat', 'LibreOffice', 'DotNet', 'NaskDesk', 'QuickScan', 'Sygnatura', '7Zip'
+    OdchudzonyPomija    = @('OpenOffice', 'Acrobat')         # PDF otwiera wtedy przeglądarka
 
     # Sprawdzanie przy starcie komputera i codziennie o GodzinaKontroli, czy aplikacje
     # są zainstalowane (doinstalowuje brakujące, czyści pulpit publiczny).

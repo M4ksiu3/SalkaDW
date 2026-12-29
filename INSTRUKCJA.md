@@ -63,6 +63,21 @@ npm ani Node.js nie są potrzebne do żadnej z tych aplikacji.
 
 Instalator NASK Desk 2.0 odinstalowuje najpierw stare wersje (NASK Desk 1.x i FileMonitor), bo tego wymaga NASK.
 
+## Tryb odchudzony (mało RAM-u)
+
+Na komputerze z najwyżej 4 GB RAM skrypt sam przechodzi w tryb odchudzony. W logu instalacji pojawia się wtedy wpis „Tryb odchudzony”.
+
+| | Pełna wersja | Tryb odchudzony |
+|---|---|---|
+| Przeglądarki | Chrome, Edge, Firefox | jedna: Edge (Linux: Firefox) |
+| Pakiet biurowy | LibreOffice i OpenOffice | tylko LibreOffice |
+| PDF | Adobe Acrobat Reader | przeglądarka |
+| NASK Desk, QuickScan, .NET, Madkom Sygnatura, 7-Zip | tak | tak |
+
+Ustawienia Windows: `TrybOdchudzony` (`'auto'`, `$true`, `$false`), `OdchudzonyDoGB`, `OdchudzonyPrzegladarka`, `OdchudzonyPomija`. Linux: `TRYB_ODCHUDZONY` (`auto`, `1`, `0`), `ODCHUDZONY_DO_GB`, `ODCHUDZONY_PRZEGLADARKA`, `ODCHUDZONY_POMIJA`. Dla jednego komputera wpisz je w pliku ustawień lokalnych.
+
+Skrypt niczego nie odinstalowuje. Jeśli na słabym komputerze są już trzy przeglądarki albo OpenOffice, usuń je ręcznie. Kontrola nie zainstaluje ich ponownie.
+
 ## Zawartość paczki
 
 ```

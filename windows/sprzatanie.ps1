@@ -450,7 +450,7 @@ if ($Ustawienia.UstawieniaRegionalne) {
         if ((Get-WinHomeLocation).GeoId -ne 191) { Set-WinHomeLocation -GeoId 191 }   # 191 = Polska
         # Tylko jedna klawiatura: Polski (programisty). Znika przełączanie Alt+Shift
         # na angielską albo na "Polski (214)" z literami w innych miejscach.
-        $Uklad = if ($Ustawienia.UkladKlawiatury) { $Ustawienia.UkladKlawiatury } else { '0415:00010415' }
+        $Uklad = if ($Ustawienia.UkladKlawiatury) { $Ustawienia.UkladKlawiatury } else { '0415:00000415' }
         $Jezyki = Get-WinUserLanguageList
         $Dobrze = $Jezyki.Count -eq 1 -and $Jezyki[0].LanguageTag -eq 'pl-PL' -and
                   $Jezyki[0].InputMethodTips.Count -eq 1 -and $Jezyki[0].InputMethodTips[0] -eq $Uklad

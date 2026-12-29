@@ -297,6 +297,26 @@ fi
 # =====================================================================
 ARCH="$(uname -m)"
 
+# --- Tryb odchudzony: mało pamięci RAM = jedna przeglądarka i mniej aplikacji ---
+ustaw_tryb_odchudzony() {
+    local ram_mb p a wybrana="${ODCHUDZONY_PRZEGLADARKA:-FIREFOX}"
+    ram_mb="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null)"
+    case "${TRYB_ODCHUDZONY:-0}" in
+        1) ;;
+        auto)
+            [ "${ram_mb:-0}" -gt 0 ] || return 0
+            # +512 MB zapasu, bo system nie podaje dokładnie tyle, ile jest w kościach
+            [ "$ram_mb" -le $(( ${ODCHUDZONY_DO_GB:-4} * 1024 + 512 )) ] || return 0 ;;
+        *) return 0 ;;
+    esac
+    case "$wybrana" in FIREFOX|CHROME|EDGE) ;; *) wybrana=FIREFOX ;; esac
+    for p in FIREFOX CHROME EDGE; do printf -v "INSTALUJ_$p" 0; done
+    printf -v "INSTALUJ_$wybrana" 1
+    for a in ${ODCHUDZONY_POMIJA:-}; do printf -v "INSTALUJ_$a" 0; done
+    napisz "Tryb odchudzony (RAM: ${ram_mb:-?} MB): przeglądarka $wybrana, bez: ${ODCHUDZONY_POMIJA:-}"
+}
+ustaw_tryb_odchudzony
+
 # --- Madkom Sygnatura (z paczki, bez internetu) -------------------------
 # Plik np. MadkomSygnatura-v1.2.2; instalujemy, gdy go nie ma albo w paczce jest inna wersja.
 if [ "${INSTALUJ_SYGNATURA:-0}" = 1 ]; then

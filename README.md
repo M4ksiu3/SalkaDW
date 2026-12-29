@@ -22,6 +22,8 @@ Przy starcie komputera i codziennie o 7:00 skrypt:
 - ustawia w przeglądarkach **stronę startową** (madkom.pl) i **zakładki „Sala szkoleniowa”**: MADKOM, ePUAP, EZD RP. Uczestnik nie może ich usunąć;
 - ustawia domyślne programy: `.odt` otwiera LibreOffice, a PDF Acrobat Reader.
 
+**Tryb odchudzony.** Na komputerach z najwyżej 4 GB RAM skrypt sam instaluje mniej: jedną przeglądarkę (Windows: Edge, Linux: Firefox) i LibreOffice, bez OpenOffice i Acrobat Readera. Narzędzia EZD RP, Madkom Sygnatura i 7-Zip zostają.
+
 **Wieczorem o 20:00** komputer:
 - pobiera nową paczkę;
 - instaluje aktualizacje Windows (Linux: systemu);
