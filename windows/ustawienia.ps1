@@ -19,6 +19,9 @@ $Ustawienia = @{
     SkrotFirefox        = $true
     SkrotChrome         = $true
     SkrotEdge           = $true
+    # "Aktualizuj salę" w prawym górnym rogu: pobiera paczkę z GitHuba na nowo i ją instaluje.
+    # Na koncie administratora wystarczy kliknąć "Tak" (bez hasła, jeśli konto go nie ma).
+    SkrotAktualizacji   = $true
 
     # Skróty do zainstalowanych programów (OpenOffice, LibreOffice, Chrome...) zostają
     # na pulpicie. $false = zostają tylko skróty wymienione wyżej.
@@ -139,15 +142,36 @@ $Ustawienia = @{
     Instaluj7Zip        = $true    # 7-Zip (darmowy, także do użytku firmowego)
 
     # --- Tryb odchudzony (słabe komputery) --------------------------
-    # 'auto' = włącza się sam, gdy komputer ma najwyżej OdchudzonyDoGB GB pamięci RAM.
+    # 'auto' = włącza się sam, gdy komputer ma najwyżej OdchudzonyDoGB GB pamięci RAM
+    # albo dysk systemowy (partycja C:) ma najwyżej OdchudzonyDyskGB GB.
     # $true = zawsze, $false = nigdy. Instaluje się wtedy tylko jedna przeglądarka
     # (OdchudzonyPrzegladarka) i pomijane są aplikacje z listy OdchudzonyPomija.
     # Programów, które już są na komputerze, skrypt nie odinstalowuje.
     TrybOdchudzony      = 'auto'
     OdchudzonyDoGB      = 4
+    OdchudzonyDyskGB    = 64                                 # 0 = nie patrz na dysk
     OdchudzonyPrzegladarka = 'Edge'                          # 'Edge' (jest już w Windows), 'Chrome' albo 'Firefox'
     # Możliwe: 'OpenOffice', 'Acrobat', 'LibreOffice', 'DotNet', 'NaskDesk', 'QuickScan', 'Sygnatura', '7Zip'
     OdchudzonyPomija    = @('OpenOffice', 'Acrobat')         # PDF otwiera wtedy przeglądarka
+    # Oszczędzanie w trybie odchudzonym: bez animacji i przezroczystości, usypianie
+    # nieużywanych kart (Edge, Chrome) i wyłączenie z autostartu programów z listy.
+    # Program wyłączony z autostartu dalej działa, tylko nie uruchamia się sam.
+    OdchudzonyOszczedzanie = $true
+    OdchudzonyAutostart = @('MicrosoftEdgeAutoLaunch*', 'GoogleChromeAutoLaunch*', 'Skype*', 'Spotify*', 'Discord*',
+                            'Steam*', 'Opera*', 'EpicGames*', 'CCleaner*', 'iTunesHelper', 'SunJavaUpdateSched', 'Adobe*')
+
+    # Aplikacja instaluje się tylko wtedy, gdy po instalacji zostanie co najmniej tyle GB
+    # wolnego miejsca na dysku C:.  0 = nie sprawdzaj.
+    MinWolneGB          = 5
+
+    # --- Blokada zmian ustawień ---------------------------------------
+    # Uczestnik nie zmieni tapety MADKOM i nie zobaczy w Ustawieniach stron z listy UkryteUstawienia
+    # (nazwy jak w adresach ms-settings:). Nie dotyczy kont z KontaPominiete.
+    BlokadaUstawien     = $true
+    UkryteUstawienia    = @('personalization-background', 'personalization-colors', 'themes', 'lockscreen',
+                            'regionlanguage', 'regionformatting', 'keyboard', 'dateandtime', 'powersleep',
+                            'signinoptions', 'emailandaccounts', 'otherusers', 'workplace',
+                            'defaultapps', 'windowsupdate', 'recovery')
 
     # Sprawdzanie przy starcie komputera i codziennie o GodzinaKontroli, czy aplikacje
     # są zainstalowane (doinstalowuje brakujące, czyści pulpit publiczny).

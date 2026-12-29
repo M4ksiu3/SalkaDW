@@ -8,6 +8,7 @@
 #                                     (uruchamia to usługa przy starcie)
 #  sudo bash instaluj.sh --wylacz     kontrola + aktualizacje systemu + wyłączenie komputera
 #                                     (uruchamia to timer sala-szkolen-wylaczanie wieczorem)
+#  sudo bash instaluj.sh --pobierz    pobiera paczkę na nowo i ją instaluje (skrót "Aktualizuj salę")
 #  sudo bash instaluj.sh --odinstaluj usuwa sprzątanie, usługi i ustawione zasady
 #
 #  Usługa sala-szkolen-kontrola (przy starcie i codziennie, timer) uruchamia --kontrola:
@@ -30,6 +31,11 @@ PLIK_POLITYK=sala-szkolen.json
 APT_BEZ_RESTARTU=/etc/apt/apt.conf.d/52sala-szkolen
 TIMESYNCD_SERWERY=/etc/systemd/timesyncd.conf.d/sala-szkolen.conf
 KOSZ_GLOWNY=/var/lib/sala-szkolen/kosz
+DCONF_WARTOSCI=/etc/dconf/db/local.d/90-sala-szkolen
+DCONF_BLOKADY=/etc/dconf/db/local.d/locks/90-sala-szkolen
+DCONF_PROFIL=/etc/dconf/profile/user
+SKROT_AKTUALIZUJ=/usr/share/applications/sala-szkolen-aktualizuj.desktop
+ODCHUDZONY=0   # ustawia ustaw_tryb_odchudzony
 CELE_USYPIANIA=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
 SYGNATURA_FOLDER=/opt/madkom-sygnatura
 SYGNATURA_MENU=/usr/share/applications/madkom-sygnatura.desktop
@@ -39,9 +45,11 @@ FOLDER_PACZKI="$(dirname "$FOLDER_SKRYPTU")"
 
 TRYB=pelny
 WYLACZ=0
+POBIERZ=0
 case "${1:-}" in
     --kontrola)   TRYB=kontrola ;;
     --wylacz)     TRYB=kontrola; WYLACZ=1 ;;
+    --pobierz)    TRYB=kontrola; POBIERZ=1 ;;
     --odinstaluj) TRYB=odinstaluj ;;
     "") ;;
     *) echo "Nieznany parametr: $1"; exit 1 ;;
@@ -93,6 +101,9 @@ polityki_przegladarek() {   # $1 = 1 ustaw wg ustawień, 0 usuń
         # ciasteczka tylko na czas pracy przeglądarki, bez pracy w tle
         [ "${CZYSC_CIASTECZKA:-0}" = 1 ] && wpisy+=('"DefaultCookiesSetting": 4' '"BackgroundModeEnabled": false')
         [ "${BEZ_ROZPRASZACZY:-0}" = 1 ] && wpisy+=('"DefaultBrowserSettingEnabled": false' '"PromotionalTabsEnabled": false' '"HideFirstRunExperience": true')
+        # tryb odchudzony: nieużywane karty zwalniają pamięć
+        [ "$ODCHUDZONY" = 1 ] && [ "${ODCHUDZONY_OSZCZEDZANIE:-0}" = 1 ] \
+            && wpisy+=('"HighEfficiencyModeEnabled": true' '"SleepingTabsEnabled": true' '"SleepingTabsTimeout": 300')
         [ "${BEZ_ZAPISYWANIA_HASEL:-0}" = 1 ] && wpisy+=('"PasswordManagerEnabled": false')
     fi
     for k in "${POLITYKI_CHROMOWE[@]}"; do
@@ -162,6 +173,49 @@ PY
     done
 }
 
+# --- Blokada tapety (dconf: GNOME, Cinnamon, MATE) -----------------------------
+blokada_tapety() {   # $1 = 1 zablokuj, 0 odblokuj
+    local tapeta="$DOCELOWY/wzorzec/tapeta-madkom.jpg"
+    if [ "$1" != 1 ] || [ ! -f "$tapeta" ]; then
+        [ -f "$DCONF_WARTOSCI" ] || [ -f "$DCONF_BLOKADY" ] || return 0
+        rm -f "$DCONF_WARTOSCI" "$DCONF_BLOKADY"
+        grep -q '^# SalaSzkolen' "$DCONF_PROFIL" 2>/dev/null && rm -f "$DCONF_PROFIL"
+        dconf update 2>/dev/null
+        napisz "Blokada tapety zdjęta."
+        return 0
+    fi
+    if ! command -v dconf >/dev/null 2>&1; then
+        [ "${MP:-}" = apt ] && command -v gsettings >/dev/null 2>&1 && apt-get install -y -qq dconf-cli >/dev/null 2>&1
+        command -v dconf >/dev/null 2>&1 || { napisz "Blokada tapety: brak programu dconf - pomijam."; return 0; }
+    fi
+    if [ ! -f "$DCONF_PROFIL" ]; then
+        mkdir -p "$(dirname "$DCONF_PROFIL")"
+        printf '%s\n' '# SalaSzkolen' 'user-db:user' 'system-db:local' > "$DCONF_PROFIL"
+    elif ! grep -q '^system-db:local' "$DCONF_PROFIL"; then
+        napisz "Blokada tapety: $DCONF_PROFIL nie używa bazy local - pomijam."; return 0
+    fi
+    mkdir -p "$(dirname "$DCONF_BLOKADY")"
+    cat > "$DCONF_WARTOSCI" <<KONIEC
+[org/gnome/desktop/background]
+picture-uri='file://$tapeta'
+picture-uri-dark='file://$tapeta'
+picture-options='zoom'
+
+[org/cinnamon/desktop/background]
+picture-uri='file://$tapeta'
+picture-options='zoom'
+
+[org/mate/desktop/background]
+picture-filename='$tapeta'
+picture-options='zoom'
+KONIEC
+    printf '%s\n' /org/gnome/desktop/background/picture-{uri,uri-dark,options} \
+        /org/cinnamon/desktop/background/picture-{uri,options} \
+        /org/mate/desktop/background/picture-{filename,options} > "$DCONF_BLOKADY"
+    chmod 0644 "$DCONF_WARTOSCI" "$DCONF_BLOKADY" "$DCONF_PROFIL"
+    dconf update || BLEDY+=("Blokada tapety - dconf update")
+}
+
 usypianie() {   # $1 = 1 zablokuj usypianie, 0 przywróć (tylko jeśli my blokowaliśmy)
     command -v systemctl >/dev/null 2>&1 || return 0
     local znacznik="$DOCELOWY/.usypianie-zablokowane"
@@ -180,11 +234,12 @@ usypianie() {   # $1 = 1 zablokuj usypianie, 0 przywróć (tylko jeśli my bloko
 if [ "$TRYB" = odinstaluj ]; then
     systemctl disable --now sala-szkolen-kontrola.timer sala-szkolen-wylaczanie.timer 2>/dev/null
     systemctl disable --now sala-szkolen-kontrola.service 2>/dev/null
-    rm -f "$AUTOSTART" "$USLUGA" "$TIMER" "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA" "$APT_BEZ_RESTARTU" "$TIMESYNCD_SERWERY"
+    rm -f "$SKROT_AKTUALIZUJ" "$AUTOSTART" "$USLUGA" "$TIMER" "$USLUGA_WYLACZANIA" "$TIMER_WYLACZANIA" "$APT_BEZ_RESTARTU" "$TIMESYNCD_SERWERY"
     systemctl daemon-reload 2>/dev/null
     polityki_przegladarek 0
     polityki_firefox 0
     usypianie 0
+    blokada_tapety 0
     rm -rf "$DOCELOWY"
     [ -d "$KOSZ_GLOWNY" ] && napisz "Kosz bezpieczeństwa $KOSZ_GLOWNY zostaje (są w nim pliki uczestników) - usuń go ręcznie, gdy nie będzie potrzebny."
     napisz "Usunięto sprzątanie i usługę. Aplikacje zostały zainstalowane."
@@ -223,7 +278,7 @@ fi
 
 # shellcheck source=ustawienia.conf
 . "$DOCELOWY/ustawienia.conf"
-[ "$TRYB" = kontrola ] && [ "$WYLACZ" != 1 ] && [ "$KONTROLA_PRZY_STARCIE" != 1 ] && exit 0
+[ "$TRYB" = kontrola ] && [ "$WYLACZ" != 1 ] && [ "$POBIERZ" != 1 ] && [ "$KONTROLA_PRZY_STARCIE" != 1 ] && exit 0
 
 if command -v apt-get >/dev/null 2>&1; then MP=apt
 elif command -v dnf >/dev/null 2>&1; then MP=dnf
@@ -253,7 +308,7 @@ wylacz_komputer() {
 #  Automatyczna aktualizacja (tylko --kontrola)
 # =====================================================================
 sprawdz_aktualizacje() {   # kod 0 = zainstalowano nową paczkę
-    local adres="${ADRES_AKTUALIZACJI%/}" serwer sha nowa obecna tmp kod
+    local adres="${ADRES_AKTUALIZACJI%/}" serwer sha nowa obecna tmp kod suma
     [ -n "$adres" ] || return 1
     serwer="${adres#*://}"; serwer="${serwer%%/*}"
     if ! czekaj_na_internet "$serwer"; then napisz "Aktualizacja: brak internetu - sprawdzę przy następnej kontroli."; return 1; fi
@@ -265,7 +320,8 @@ sprawdz_aktualizacje() {   # kod 0 = zainstalowano nową paczkę
     fi
     nowa="$(curl -fsSL --retry 3 "$adres/wersja.txt" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
     obecna="$(head -n 1 "$DOCELOWY/wersja.txt" 2>/dev/null | tr -d '[:space:]')"
-    if [ -z "$nowa" ] || [ "$nowa" = "$obecna" ]; then
+    if [ -z "$nowa" ]; then napisz "Aktualizacja: BŁĄD - nie udało się odczytać wersji paczki."; return 1; fi
+    if [ "$nowa" = "$obecna" ] && [ "$POBIERZ" != 1 ]; then
         napisz "Aktualizacja: paczka jest aktualna (${obecna:-wersja nieznana})."
         return 1
     fi
@@ -273,6 +329,11 @@ sprawdz_aktualizacje() {   # kod 0 = zainstalowano nową paczkę
     tmp="$(mktemp -d)"
     if ! curl -fsSL --retry 3 -o "$tmp/paczka.zip" "$adres/SalaSzkolen.zip"; then
         napisz "Aktualizacja: BŁĄD pobierania $adres/SalaSzkolen.zip"; rm -rf "$tmp"; return 1
+    fi
+    # Suma kontrolna: uszkodzonej albo niepełnej paczki nie instalujemy
+    suma="$(curl -fsSL --retry 3 "$adres/SalaSzkolen.zip.sha256" 2>/dev/null | awk 'NR==1 {print $1}')"
+    if ! [[ "$suma" =~ ^[0-9a-f]{64}$ ]] || [ "$(sha256sum "$tmp/paczka.zip" | cut -d' ' -f1)" != "$suma" ]; then
+        napisz "Aktualizacja: BŁĄD - suma SHA-256 paczki się nie zgadza, nie instaluję."; rm -rf "$tmp"; return 1
     fi
     if command -v unzip >/dev/null 2>&1; then unzip -q "$tmp/paczka.zip" -d "$tmp"
     else python3 -I -m zipfile -e "$tmp/paczka.zip" "$tmp"; fi
@@ -284,6 +345,13 @@ sprawdz_aktualizacje() {   # kod 0 = zainstalowano nową paczkę
     napisz "Aktualizacja: zakończona (kod $kod)."
     return 0
 }
+if [ "$POBIERZ" = 1 ]; then
+    if systemctl is-active sala-szkolen-kontrola.service sala-szkolen-wylaczanie.service 2>/dev/null | grep -qE '^activ'; then
+        napisz "Komputer właśnie sam sprawdza aplikacje i aktualizacje. Spróbuj ponownie za kilkanaście minut."; exit 1
+    fi
+    sprawdz_aktualizacje || { napisz "Paczka nie została zainstalowana - powód jest wyżej."; exit 1; }
+    exit 0
+fi
 if [ "$TRYB" = kontrola ] && [ "${AUTO_AKTUALIZACJA:-0}" = 1 ]; then
     # nowa paczka zainstalowała się w całości (z brakującymi aplikacjami) - kontrola zrobiona
     if sprawdz_aktualizacje; then
@@ -297,23 +365,25 @@ fi
 # =====================================================================
 ARCH="$(uname -m)"
 
-# --- Tryb odchudzony: mało pamięci RAM = jedna przeglądarka i mniej aplikacji ---
+# --- Tryb odchudzony: mało pamięci RAM albo mały dysk = jedna przeglądarka i mniej aplikacji ---
 ustaw_tryb_odchudzony() {
-    local ram_mb p a wybrana="${ODCHUDZONY_PRZEGLADARKA:-FIREFOX}"
+    local ram_mb dysk_gb p a wybrana="${ODCHUDZONY_PRZEGLADARKA:-FIREFOX}"
     ram_mb="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null)"
+    dysk_gb="$(df -k --output=size / 2>/dev/null | tail -n 1 | tr -d ' ')"; dysk_gb=$(( ${dysk_gb:-0} / 1048576 ))
     case "${TRYB_ODCHUDZONY:-0}" in
         1) ;;
         auto)
-            [ "${ram_mb:-0}" -gt 0 ] || return 0
             # +512 MB zapasu, bo system nie podaje dokładnie tyle, ile jest w kościach
-            [ "$ram_mb" -le $(( ${ODCHUDZONY_DO_GB:-4} * 1024 + 512 )) ] || return 0 ;;
+            if { [ "${ram_mb:-0}" -gt 0 ] && [ "$ram_mb" -le $(( ${ODCHUDZONY_DO_GB:-4} * 1024 + 512 )) ]; } \
+               || { [ "$dysk_gb" -gt 0 ] && [ "$dysk_gb" -le "${ODCHUDZONY_DYSK_GB:-0}" ]; }; then :; else return 0; fi ;;
         *) return 0 ;;
     esac
+    ODCHUDZONY=1
     case "$wybrana" in FIREFOX|CHROME|EDGE) ;; *) wybrana=FIREFOX ;; esac
     for p in FIREFOX CHROME EDGE; do printf -v "INSTALUJ_$p" 0; done
     printf -v "INSTALUJ_$wybrana" 1
     for a in ${ODCHUDZONY_POMIJA:-}; do printf -v "INSTALUJ_$a" 0; done
-    napisz "Tryb odchudzony (RAM: ${ram_mb:-?} MB): przeglądarka $wybrana, bez: ${ODCHUDZONY_POMIJA:-}"
+    napisz "Tryb odchudzony (RAM: ${ram_mb:-?} MB, dysk: $dysk_gb GB): przeglądarka $wybrana, bez: ${ODCHUDZONY_POMIJA:-}"
 }
 ustaw_tryb_odchudzony
 
@@ -395,6 +465,15 @@ elif [ -n "$MP" ]; then
     fi
 
     for co in "${DO_ZROBIENIA[@]}"; do
+        # Miejsce na pobranie i instalację (GB, z zapasem)
+        if [ "${MIN_WOLNE_GB:-0}" -gt 0 ]; then
+            case "$co" in libreoffice) trzeba=3 ;; chrome|edge|openoffice) trzeba=2 ;; *) trzeba=1 ;; esac
+            trzeba=$(( trzeba + MIN_WOLNE_GB ))
+            wolne="$(df -k --output=avail / 2>/dev/null | tail -n 1 | tr -d ' ')"
+            if [ -n "$wolne" ] && [ "$wolne" -lt $(( trzeba * 1048576 )) ]; then
+                BLEDY+=("$co - za mało miejsca na dysku (wolne $(( wolne / 1048576 )) GB, potrzeba $trzeba GB)"); continue
+            fi
+        fi
         napisz "Instaluję: $co"
         case "$MP:$co" in
             apt:firefox)
@@ -476,6 +555,27 @@ fi
 polityki_przegladarek 1
 polityki_firefox 1
 usypianie "${BEZ_USYPIANIA:-0}"
+if [ "${BLOKADA_USTAWIEN:-0}" = 1 ] && [ "${TAPETA:-1}" = 1 ]; then blokada_tapety 1; else blokada_tapety 0; fi
+# Skrót "Aktualizuj salę" (menu i pulpit)
+if [ "${SKROT_AKTUALIZACJI:-0}" = 1 ]; then
+    mkdir -p "$(dirname "$SKROT_AKTUALIZUJ")"
+    cat > "$SKROT_AKTUALIZUJ" <<KONIEC
+[Desktop Entry]
+Type=Application
+Name=Aktualizuj salę
+Comment=Pobiera paczkę sali szkoleniowej z GitHuba i instaluje ją na nowo (hasło administratora)
+Exec=bash -c "sudo bash $DOCELOWY/instaluj.sh --pobierz; read -p 'Enter zamyka okno'"
+Icon=system-software-update
+Terminal=true
+Categories=System;
+KONIEC
+    chmod 0644 "$SKROT_AKTUALIZUJ"
+else
+    rm -f "$SKROT_AKTUALIZUJ"
+fi
+# Znacznik dla sprzątania: na tym komputerze wyłącz animacje
+if [ "$ODCHUDZONY" = 1 ] && [ "${ODCHUDZONY_OSZCZEDZANIE:-0}" = 1 ]; then touch "$DOCELOWY/tryb-odchudzony"
+else rm -f "$DOCELOWY/tryb-odchudzony"; fi
 
 # Strefa czasowa i domyślny układ klawiatury systemu (ekran logowania, nowe konta)
 if [ "${USTAWIENIA_REGIONALNE:-0}" = 1 ]; then

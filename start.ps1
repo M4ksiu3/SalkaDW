@@ -28,6 +28,16 @@ if ($AdresPaczki -match '^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/ma
 
 Write-Host "Pobieram paczke: $AdresPaczki" -ForegroundColor Cyan
 Invoke-WebRequest -Uri $AdresPaczki -OutFile $zip -UseBasicParsing -Headers @{ 'Cache-Control' = 'no-cache' }
+
+# Suma kontrolna: uszkodzonej albo niepelnej paczki nie instalujemy
+Invoke-WebRequest -Uri "$AdresPaczki.sha256" -OutFile "$zip.sha256" -UseBasicParsing -Headers @{ 'Cache-Control' = 'no-cache' }
+$maByc = ((Get-Content -LiteralPath "$zip.sha256" -TotalCount 1) -split '\s+')[0]
+$jest  = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+if ($maByc -notmatch '^[0-9a-fA-F]{64}$' -or $jest -ne $maByc) {
+    throw 'Suma SHA-256 paczki sie nie zgadza - paczka jest uszkodzona. Nic nie zainstalowano. Sprobuj ponownie za kilka minut.'
+}
+Write-Host 'Suma kontrolna paczki: OK' -ForegroundColor Green
+
 Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
 
 # instaluj.cmd kopiuje pliki przez robocopy (nie PowerShell) i uruchamia instalacje;

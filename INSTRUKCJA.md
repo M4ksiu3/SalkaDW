@@ -63,9 +63,9 @@ npm ani Node.js nie są potrzebne do żadnej z tych aplikacji.
 
 Instalator NASK Desk 2.0 odinstalowuje najpierw stare wersje (NASK Desk 1.x i FileMonitor), bo tego wymaga NASK.
 
-## Tryb odchudzony (mało RAM-u)
+## Tryb odchudzony (mało RAM-u albo mały dysk)
 
-Na komputerze z najwyżej 4 GB RAM skrypt sam przechodzi w tryb odchudzony. W logu instalacji pojawia się wtedy wpis „Tryb odchudzony”.
+Na komputerze z najwyżej 4 GB RAM albo partycją systemową do 64 GB skrypt sam przechodzi w tryb odchudzony. W logu instalacji pojawia się wtedy wpis „Tryb odchudzony”.
 
 | | Pełna wersja | Tryb odchudzony |
 |---|---|---|
@@ -73,10 +73,40 @@ Na komputerze z najwyżej 4 GB RAM skrypt sam przechodzi w tryb odchudzony. W lo
 | Pakiet biurowy | LibreOffice i OpenOffice | tylko LibreOffice |
 | PDF | Adobe Acrobat Reader | przeglądarka |
 | NASK Desk, QuickScan, .NET, Madkom Sygnatura, 7-Zip | tak | tak |
+| Animacje i przezroczystość okien | bez zmian | wyłączone |
+| Nieużywane karty Edge i Chrome | bez zmian | usypiane |
+| Autostart programów z listy `OdchudzonyAutostart` (tylko Windows) | bez zmian | wyłączony |
 
-Ustawienia Windows: `TrybOdchudzony` (`'auto'`, `$true`, `$false`), `OdchudzonyDoGB`, `OdchudzonyPrzegladarka`, `OdchudzonyPomija`. Linux: `TRYB_ODCHUDZONY` (`auto`, `1`, `0`), `ODCHUDZONY_DO_GB`, `ODCHUDZONY_PRZEGLADARKA`, `ODCHUDZONY_POMIJA`. Dla jednego komputera wpisz je w pliku ustawień lokalnych.
+Program wyłączony z autostartu włączysz z powrotem w Menedżerze zadań, ale najpierw usuń go z listy `OdchudzonyAutostart`. Samo oszczędzanie wyłączysz przez `OdchudzonyOszczedzanie = $false` (Linux: `ODCHUDZONY_OSZCZEDZANIE=0`).
+
+Ustawienia Windows: `TrybOdchudzony` (`'auto'`, `$true`, `$false`), `OdchudzonyDoGB`, `OdchudzonyDyskGB`, `OdchudzonyPrzegladarka`, `OdchudzonyPomija`. Linux: `TRYB_ODCHUDZONY` (`auto`, `1`, `0`), `ODCHUDZONY_DO_GB`, `ODCHUDZONY_DYSK_GB`, `ODCHUDZONY_PRZEGLADARKA`, `ODCHUDZONY_POMIJA`. Dla jednego komputera wpisz je w pliku ustawień lokalnych.
 
 Skrypt niczego nie odinstalowuje. Jeśli na słabym komputerze są już trzy przeglądarki albo OpenOffice, usuń je ręcznie. Kontrola nie zainstaluje ich ponownie.
+
+## Miejsce na dysku
+
+Przed każdą aplikacją skrypt sprawdza wolne miejsce. Jeśli po instalacji zostałoby mniej niż 5 GB (`MinWolneGB`, Linux: `MIN_WOLNE_GB`), pomija ją i wypisuje na końcu na liście błędów. Spróbuje ponownie przy następnej kontroli.
+
+## Skrót „Aktualizuj salę”
+
+W prawym górnym rogu pulpitu jest skrót **Aktualizuj salę**. Pobiera paczkę z GitHuba na nowo i ją instaluje, nawet gdy wersja jest ta sama. Na koncie administratora wystarczy kliknąć **Tak** w oknie „Czy zezwolić…”. Skrypt nie ustawia żadnych haseł, więc na komputerach bez hasła niczego nie trzeba wpisywać. Uczestnik pracujący na takim koncie też może uruchomić ten skrót. Przebieg widać w oknie.
+
+Gdy włączone jest „Autorozmieszczanie ikon”, skrót zostaje w kolumnie z innymi ikonami. Linux: skrót leży na pulpicie i w menu, bez stałego miejsca. Wyłączenie: `SkrotAktualizacji = $false` (Linux: `SKROT_AKTUALIZACJI=0`).
+
+## Blokada zmian ustawień
+
+W Windows uczestnik nie zmieni tapety MADKOM i nie zobaczy w Ustawieniach stron z listy `UkryteUstawienia`: tło, kolory, motywy, ekran blokady, język, klawiatura, data, zasilanie, konta, aplikacje domyślne, Windows Update i odzyskiwanie. Sieć, dźwięk, ekran, drukarki i ułatwienia dostępu zostają.
+
+- Zasady wpisuje zadanie „SalaSzkolen - blokada ustawien” przy każdym logowaniu. Zablokowana tapeta może zadziałać dopiero od drugiego logowania.
+- Konta z `KontaPominiete` nie są blokowane.
+- Wyłączenie: `BlokadaUstawien = $false`. Blokada zniknie z konta przy jego następnym logowaniu.
+- Uczestnik z uprawnieniami administratora może blokadę obejść, dlatego konto szkoleniowe powinno być zwykłym kontem.
+
+Linux (`BLOKADA_USTAWIEN`): zablokowana jest tylko tapeta w GNOME, Cinnamon i MATE, na wszystkich kontach, także pominiętych. W XFCE i KDE tapeta wraca przy następnym logowaniu.
+
+## Suma kontrolna paczki
+
+`zbuduj-paczke.sh` tworzy `dist/SalaSzkolen.zip.sha256`. Instalacja jednym poleceniem i automatyczna aktualizacja porównują z nią pobraną paczkę i przerywają, gdy się nie zgadza. Chroni to przed uszkodzonym pobraniem, ale nie przed włamaniem na konto GitHub, bo suma leży w tym samym miejscu. Na serwer kopiuj zawsze cały folder `dist/`.
 
 ## Zawartość paczki
 
@@ -217,7 +247,7 @@ Ustawienia przeglądarek widać pod adresem `chrome://policy` (Edge: `edge://pol
 | Kontrola aplikacji i aktualizacja (przy starcie i o 7:00) | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Wyłącz | `sudo systemctl disable sala-szkolen-kontrola sala-szkolen-kontrola.timer` |
 | Wyłączanie wieczorem | Harmonogram zadań → „SalaSzkolen - wylaczanie wieczorem” → Wyłącz | `sudo systemctl disable --now sala-szkolen-wylaczanie.timer` |
 | Sama automatyczna aktualizacja | `AutoAktualizacja = $false` | `AUTO_AKTUALIZACJA=0` |
-| Aktualizacja od razu, bez czekania | Harmonogram zadań → „SalaSzkolen - kontrola aplikacji” → Uruchom | `sudo systemctl start sala-szkolen-kontrola` |
+| Aktualizacja od razu, bez czekania | skrót „Aktualizuj salę” na pulpicie | skrót „Aktualizuj salę” albo `sudo bash /opt/sala-szkolen/instaluj.sh --pobierz` |
 
 Wpis dotyczy wszystkich kont, więc Windows może poprosić o hasło administratora.
 

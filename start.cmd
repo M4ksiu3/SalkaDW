@@ -37,6 +37,23 @@ if errorlevel 1 (
     echo BLAD pobierania paczki.
     exit /b 1
 )
+rem Suma kontrolna: uszkodzonej albo niepelnej paczki nie instalujemy
+curl -fsSL --retry 3 -o "%FOLDER%\paczka.sha256" "%ADRES_PACZKI%.sha256"
+if errorlevel 1 (
+    echo BLAD pobierania sumy kontrolnej.
+    exit /b 1
+)
+set "MA_BYC="
+set "JEST="
+for /f "usebackq tokens=1" %%h in ("%FOLDER%\paczka.sha256") do if not defined MA_BYC set "MA_BYC=%%h"
+for /f "skip=1 delims=" %%h in ('certutil -hashfile "%FOLDER%\paczka.zip" SHA256') do if not defined JEST set "JEST=%%h"
+if not defined MA_BYC goto zla_suma
+if not defined JEST goto zla_suma
+rem starsze Windows wypisuja sume ze spacjami
+set "JEST=%JEST: =%"
+if /i not "%JEST%"=="%MA_BYC%" goto zla_suma
+echo Suma kontrolna paczki: OK
+
 tar -xf "%FOLDER%\paczka.zip" -C "%FOLDER%"
 if errorlevel 1 (
     echo BLAD rozpakowania paczki.
@@ -48,3 +65,9 @@ if not exist "%FOLDER%\SalaSzkolen\instaluj.cmd" (
 )
 
 call "%FOLDER%\SalaSzkolen\instaluj.cmd"
+exit /b %errorlevel%
+
+:zla_suma
+echo Suma SHA-256 paczki sie nie zgadza - paczka jest uszkodzona. Nic nie zainstalowano.
+echo Sprobuj ponownie za kilka minut.
+exit /b 1

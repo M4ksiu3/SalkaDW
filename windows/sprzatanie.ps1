@@ -18,6 +18,7 @@
 # 11. Przywraca polską klawiaturę i polski format daty i liczb.
 # 12. Co 7 dni czyści pliki tymczasowe konta i pamięć podręczną przeglądarek.
 # 13. Czyści listy ostatnio używanych plików i niezapisane karty Notatnika.
+# 14. W trybie odchudzonym wyłącza animacje, przezroczystość i zbędny autostart.
 #
 #  Wyłączenie: Menedżer zadań > Aplikacje autostartu > "Sprzątanie pulpitu" > Wyłącz
 # =====================================================================
@@ -559,7 +560,136 @@ if ($Ustawienia.CzyscOstatnioUzywane) {
     } catch { Zapisz "Ostatnio używane: $($_.Exception.Message)" }
 }
 
+# --- 14. Tryb odchudzony: bez animacji, przezroczystości i zbędnego autostartu ----
+# Znacznik tryb-odchudzony.txt tworzy instaluj.ps1. Gdy zniknie, efekty wracają.
+$MojZnacznik = Join-Path $FolderDziennika 'tryb-odchudzony.txt'
+$Lekko = Test-Path -LiteralPath (Join-Path $Folder 'tryb-odchudzony.txt')
+if ($Lekko -or (Test-Path -LiteralPath $MojZnacznik)) {
+    try {
+        $Efekty = [int](-not $Lekko)
+        $Explorer = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'
+        $Motyw = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+        Utworz-Klucz $Motyw
+        Utworz-Klucz "$Explorer\VisualEffects"
+        Set-ItemProperty -LiteralPath $Motyw -Name 'EnableTransparency' -Value $Efekty -Type DWord
+        Set-ItemProperty -LiteralPath "$Explorer\Advanced" -Name 'TaskbarAnimations' -Value $Efekty -Type DWord
+        Set-ItemProperty -LiteralPath "$Explorer\VisualEffects" -Name 'VisualFXSetting' -Value $(if ($Lekko) { 3 } else { 0 }) -Type DWord   # 3 = własne, 0 = wybiera Windows
+        Set-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name 'MinAnimate' -Value "$Efekty" -Type String
+        if ($Lekko) {
+            [void][SalaSzkolen.Systemowe]::SystemParametersInfo(0x1043, 0, $null, 3)   # SPI_SETCLIENTAREAANIMATION = wyłączone
+            $klucz = Get-Item -LiteralPath $Autostart -ErrorAction SilentlyContinue
+            foreach ($n in $(if ($klucz) { $klucz.GetValueNames() })) {
+                if (-not ($Ustawienia.OdchudzonyAutostart | Where-Object { $n -like $_ })) { continue }
+                Utworz-Klucz "$Explorer\StartupApproved\Run"
+                Set-ItemProperty -LiteralPath "$Explorer\StartupApproved\Run" -Name $n -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary
+                Zapisz "Autostart: wyłączono $n"
+            }
+            Set-Content -LiteralPath $MojZnacznik -Value '1'
+        } else {
+            Remove-Item -LiteralPath $MojZnacznik -Force -ErrorAction SilentlyContinue
+        }
+        Zapisz "Animacje i przezroczystość: $(if ($Lekko) { 'wyłączone (tryb odchudzony)' } else { 'przywrócone' })."
+    } catch { Zapisz "Tryb odchudzony: $($_.Exception.Message)" }
+}
+
 # --- Odświeżenie pulpitu -------------------------------------------------
 try { [SalaSzkolen.Systemowe]::SHChangeNotify(0x08000000, 0x1000, [IntPtr]::Zero, [IntPtr]::Zero) } catch { }
 
 Zapisz '=== Koniec sprzątania.'
+
+# --- Skrót "Aktualizuj salę" w prawym górnym rogu -----------------------------
+# Na samym końcu: gdyby Windows odmówił przesunięcia ikony, reszta sprzątania jest już zrobiona.
+if ($Ustawienia.SkrotAktualizacji) {
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace SalaSzkolen {
+  [StructLayout(LayoutKind.Sequential)] public struct Punkt { public int X; public int Y; }
+
+  [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+  interface IShellWindows {
+    int Count { get; }
+    [return: MarshalAs(UnmanagedType.IDispatch)] object Item(object index);
+    [return: MarshalAs(UnmanagedType.IUnknown)] object _NewEnum();
+    int Register([MarshalAs(UnmanagedType.IDispatch)] object pid, int hwnd, int swClass);
+    int RegisterPending(int threadId, ref object loc, ref object root, int swClass);
+    void Revoke(int cookie);
+    void OnNavigate(int cookie, ref object loc);
+    void OnActivated(int cookie, bool active);
+    [return: MarshalAs(UnmanagedType.IDispatch)]
+    object FindWindowSW(ref object loc, ref object root, int swClass, out int hwnd, int options);
+  }
+  [ComImport, Guid("6d5140c1-7436-11ce-8034-00aa006009fa"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IDostawca {
+    [return: MarshalAs(UnmanagedType.IUnknown)] object QueryService(ref Guid service, ref Guid riid);
+  }
+  [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellBrowser {
+    void GetWindow(); void ContextSensitiveHelp(); void InsertMenusSB(); void SetMenuSB(); void RemoveMenusSB();
+    void SetStatusTextSB(); void EnableModelessSB(); void TranslateAcceleratorSB(); void BrowseObject();
+    void GetViewStateStream(); void GetControlWindow(); void SendControlMsg();
+    [return: MarshalAs(UnmanagedType.IUnknown)] object QueryActiveShellView();
+  }
+  [ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellFolder {
+    void ParseDisplayName(); void EnumObjects(); void BindToObject(); void BindToStorage(); void CompareIDs();
+    void CreateViewObject(); void GetAttributesOf(); void GetUIObjectOf();
+    void GetDisplayNameOf(IntPtr pidl, uint flags, IntPtr strret);
+  }
+  [ComImport, Guid("cde725b0-ccc9-4519-917e-325d72fab4ce"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IFolderView {
+    void GetCurrentViewMode(); void SetCurrentViewMode();
+    [return: MarshalAs(UnmanagedType.IUnknown)] object GetFolder(ref Guid riid);
+    IntPtr Item(int index);
+    int ItemCount(uint flags);
+    void Items(); void GetSelectionMarkedItem(); void GetFocusedItem(); void GetItemPosition();
+    void GetSpacing(out Punkt p);
+    void GetDefaultSpacing();
+    [PreserveSig] int GetAutoArrange();
+    void SelectItem();
+    void SelectAndPositionItems(uint count, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] pidls,
+                                [MarshalAs(UnmanagedType.LPArray)] Punkt[] points, uint flags);
+  }
+  public static class Ikona {
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    static extern int StrRetToBufW(IntPtr strret, IntPtr pidl, StringBuilder buf, uint size);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    public static string PrawyGornyRog(string nazwa) {
+      try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+      object okna = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+      object loc = 0, root = null; int hwnd;
+      object pulpit = ((IShellWindows)okna).FindWindowSW(ref loc, ref root, 8, out hwnd, 1);
+      if (pulpit == null) return "nie znaleziono pulpitu";
+      Guid sid = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837"), iidB = typeof(IShellBrowser).GUID, iidF = typeof(IShellFolder).GUID;
+      IFolderView widok = (IFolderView)((IShellBrowser)((IDostawca)pulpit).QueryService(ref sid, ref iidB)).QueryActiveShellView();
+      if (widok.GetAutoArrange() == 0) return "włączone automatyczne rozmieszczanie ikon - ikona zostaje na swoim miejscu";
+      IShellFolder folder = (IShellFolder)widok.GetFolder(ref iidF);
+      Punkt odstep; widok.GetSpacing(out odstep);
+      int ile = widok.ItemCount(2);   // SVGIO_ALLVIEW
+      for (int i = 0; i < ile; i++) {
+        IntPtr pidl = widok.Item(i), strret = Marshal.AllocCoTaskMem(512);
+        try {
+          StringBuilder buf = new StringBuilder(260);
+          folder.GetDisplayNameOf(pidl, 0, strret);
+          StrRetToBufW(strret, pidl, buf, 260);
+          string n = buf.ToString();
+          if (!n.Equals(nazwa, StringComparison.OrdinalIgnoreCase) && !n.Equals(nazwa + ".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+          Punkt p;   // 0 = szerokość ekranu głównego, 76/77 = początek wszystkich ekranów
+          p.X = GetSystemMetrics(0) - GetSystemMetrics(76) - odstep.X;
+          p.Y = -GetSystemMetrics(77);
+          widok.SelectAndPositionItems(1, new IntPtr[] { pidl }, new Punkt[] { p }, 0x80);   // SVSI_POSITIONITEM
+          return "ustawiona w prawym górnym rogu";
+        } finally { Marshal.FreeCoTaskMem(strret); Marshal.FreeCoTaskMem(pidl); }
+      }
+      return "brak skrótu na pulpicie";
+    }
+  }
+}
+'@
+        Zapisz "Ikona Aktualizuj salę: $([SalaSzkolen.Ikona]::PrawyGornyRog('Aktualizuj salę'))"
+    } catch { Zapisz "Ikona Aktualizuj salę: $($_.Exception.Message)" }
+}

@@ -23,9 +23,12 @@ param(
     [switch]$Aktualizuj,
     [switch]$Odinstaluj,
     [switch]$PoKopiowaniu,  # pliki skopiował już instaluj.cmd (robocopy) - nie kopiujemy ich PowerShellem
-    [switch]$Wylacz         # wieczorem: kontrola, aktualizacje Windows, wyłączenie komputera
+    [switch]$Wylacz,        # wieczorem: kontrola, aktualizacje Windows, wyłączenie komputera
+    [switch]$Blokady,       # tylko blokada zmian ustawień (zadanie przy logowaniu)
+    [switch]$PobierzPaczke  # skrót "Aktualizuj salę": pobiera i instaluje paczkę, nawet gdy jest aktualna
 )
-if ($Wylacz) { $Kontrola = [switch]$true }
+if ($Wylacz -or $Blokady -or $PobierzPaczke) { $Kontrola = [switch]$true }
+$Odchudzony = $false       # ustawia Ustaw-Tryb-Odchudzony
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # bez paska postępu pobieranie jest wielokrotnie szybsze
@@ -36,6 +39,8 @@ $StaryDocelowy = Join-Path $env:ProgramData 'SalaSzkolen'   # tu instalowały si
 $Logi         = Join-Path $Docelowy 'logi'
 $NazwaZadania = 'SalaSzkolen - kontrola aplikacji'
 $NazwaWylaczania = 'SalaSzkolen - wylaczanie wieczorem'
+$NazwaBlokad = 'SalaSzkolen - blokada ustawien'
+$SkrotAktualizacji = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Aktualizuj salę.lnk'
 $SkrotAutostartu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp\Sprzątanie pulpitu.lnk'
 
 # Skąd uruchomiono skrypt: paczka (pendrive / pobrany zip) albo już zainstalowana kopia
@@ -53,7 +58,7 @@ if (-not $tozsamosc.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 function Napisz([string]$tekst, [string]$kolor = 'Gray') {
     Write-Host "$(Get-Date -Format 'HH:mm:ss')  $tekst" -ForegroundColor $kolor
 }
-Napisz 'SalaSzkolen - instalator, wersja 2026-12-29 (13)' 'DarkGray'
+Napisz 'SalaSzkolen - instalator, wersja 2026-12-29 (14)' 'DarkGray'
 
 # Programy typu icacls/takeown/dism piszą komunikaty na wyjście błędów, a Windows PowerShell 5.1
 # przy $ErrorActionPreference = 'Stop' przerywa wtedy cały skrypt. Tu błędy mają tylko trafić do tekstu.
@@ -86,6 +91,7 @@ function Lista-Zasad {
     # bo przywróciłoby też zalogowania
     $restart = [bool]$Ustawienia.CzyscCiasteczka -or $startowa
     $trybStartu = if ($startowa) { 4 } else { 5 }
+    $oszczedzanie = $Odchudzony -and [bool]$Ustawienia.OdchudzonyOszczedzanie
     @(
         @($restart,  $chrome, 'RestoreOnStartup', $trybStartu),
         @($restart,  $edge,   'RestoreOnStartup', $trybStartu),
@@ -105,6 +111,10 @@ function Lista-Zasad {
         @($zakladki, $edge,    'FavoritesBarEnabled', 1),
         @($zakladki, $firefox, 'ManagedBookmarks', $zakladkiJson),
         @($zakladki, $firefox, 'DisplayBookmarksToolbar', 1),
+        # Tryb odchudzony: nieużywane karty zwalniają pamięć (Edge po 5 minutach)
+        @($oszczedzanie, $edge,   'SleepingTabsEnabled', 1),
+        @($oszczedzanie, $edge,   'SleepingTabsTimeout', 300),
+        @($oszczedzanie, $chrome, 'HighEfficiencyModeEnabled', 1),
         # Ciasteczka i dane stron tylko na czas pracy przeglądarki; historia zostaje.
         # Przeglądarka nie działa w tle po zamknięciu okna.
         @('CzyscCiasteczka', $chrome, 'DefaultCookiesSetting', 4),
@@ -170,6 +180,84 @@ function Ustaw-Zasady([switch]$UsunWszystkie) {
         }
     }
 }
+
+# --- Blokada zmian ustawień (zasady użytkownika) --------------------------------
+# Zwykły użytkownik nie może pisać do swoich kluczy Policies, dlatego wpisuje je tam SYSTEM:
+# zadanie przy logowaniu, instalacja i kontrola. Ruszamy tylko konta zalogowane - otwieranie
+# rejestru konta, które właśnie się loguje, mogłoby dać mu profil tymczasowy.
+function Zasady-Konta([string]$korzen, [bool]$wlacz) {
+    $polityki = "$korzen\Software\Microsoft\Windows\CurrentVersion\Policies"
+    $znacznik = "$polityki\SalaSzkolen"      # jest = zasady wpisał ten skrypt
+    if (Test-Path -LiteralPath $znacznik) {
+        Remove-ItemProperty -LiteralPath "$polityki\Explorer" -Name 'SettingsPageVisibility' -ErrorAction SilentlyContinue
+        foreach ($n in 'Wallpaper', 'WallpaperStyle') { Remove-ItemProperty -LiteralPath "$polityki\System" -Name $n -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $znacznik -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $wlacz) { return }
+    Utworz-Klucz $znacznik
+    $strony = @($Ustawienia.UkryteUstawienia | Where-Object { $_ })
+    if ($strony.Count) {
+        Utworz-Klucz "$polityki\Explorer"
+        Set-ItemProperty -LiteralPath "$polityki\Explorer" -Name 'SettingsPageVisibility' -Value ('hide:' + ($strony -join ';')) -Type String
+    }
+    $tapeta = Join-Path $Docelowy 'wzorzec\tapeta-madkom.jpg'
+    if ($Ustawienia.Tapeta -ne $false -and (Test-Path -LiteralPath $tapeta)) {
+        Utworz-Klucz "$polityki\System"
+        Set-ItemProperty -LiteralPath "$polityki\System" -Name 'Wallpaper' -Value $tapeta -Type String
+        Set-ItemProperty -LiteralPath "$polityki\System" -Name 'WallpaperStyle' -Value '4' -Type String   # 4 = wypełnienie
+    }
+}
+function Konta-Komputera {   # konta użytkowników z profilem: Sid, Folder, Nazwy
+    Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' |
+        Where-Object { $_.PSChildName -match '^S-1-(5-21|12-1)-[\d-]+$' } | ForEach-Object {
+            $folder = "$($_.GetValue('ProfileImagePath'))"
+            $nazwy = @(if ($folder) { Split-Path $folder -Leaf })
+            try { $nazwy += ((New-Object Security.Principal.SecurityIdentifier $_.PSChildName).Translate([Security.Principal.NTAccount]).Value -split '\\')[-1] } catch { }
+            [pscustomobject]@{ Sid = $_.PSChildName; Folder = $folder; Nazwy = $nazwy }
+        }
+}
+function Ustaw-Blokady {
+    foreach ($konto in Konta-Komputera) {
+        $korzen = "Registry::HKEY_USERS\$($konto.Sid)"
+        if (-not (Test-Path -LiteralPath $korzen)) { continue }   # niezalogowane - dostanie zasady przy logowaniu
+        $pominiete = [bool]($konto.Nazwy | Where-Object { $Ustawienia.KontaPominiete -contains $_ })
+        Zasady-Konta $korzen ($Ustawienia.BlokadaUstawien -eq $true -and $konto.Nazwy.Count -gt 0 -and -not $pominiete)
+    }
+}
+function Usun-Blokady {   # odinstalowanie: także konta niezalogowane
+    foreach ($konto in Konta-Komputera) {
+        $korzen = "Registry::HKEY_USERS\$($konto.Sid)"
+        if (Test-Path -LiteralPath $korzen) { Zasady-Konta $korzen $false; continue }
+        $plik = Join-Path $konto.Folder 'NTUSER.DAT'
+        if (-not (Test-Path -LiteralPath $plik)) { continue }
+        Uruchom-Program 'reg.exe' @('load', 'HKU\SalaSzkolenTmp', $plik) | Out-Null
+        if ($LASTEXITCODE -ne 0) { Napisz "Nie udało się zdjąć blokady ustawień z konta $($konto.Nazwy[0])." 'Yellow'; continue }
+        try { Zasady-Konta 'Registry::HKEY_USERS\SalaSzkolenTmp' $false }
+        finally {
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+            Uruchom-Program 'reg.exe' @('unload', 'HKU\SalaSzkolenTmp') | Out-Null
+        }
+    }
+}
+
+# --- Miejsce na dysku systemowym (GB) i autostart ----------------------------------
+function Rozmiar-Dysku { [double](New-Object IO.DriveInfo $env:SystemDrive).TotalSize / 1GB }
+function Wolne-Miejsce { [double](New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace / 1GB }
+function Wylacz-Autostart {   # programy wszystkich kont; wpisy konta wyłącza sprzątanie przy logowaniu
+    # Tak samo wyłącza Menedżer zadań - tam można program włączyć z powrotem
+    $zatwierdzone = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+    foreach ($para in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Run'),
+                      @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'Run32')) {
+        $klucz = Get-Item -LiteralPath $para[0] -ErrorAction SilentlyContinue
+        if (-not $klucz) { continue }
+        foreach ($n in $klucz.GetValueNames()) {
+            if (-not ($Ustawienia.OdchudzonyAutostart | Where-Object { $n -like $_ })) { continue }
+            Utworz-Klucz "$zatwierdzone\$($para[1])"
+            Set-ItemProperty -LiteralPath "$zatwierdzone\$($para[1])" -Name $n -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary
+            Napisz "Autostart: wyłączono $n"
+        }
+    }
+}
 $KluczSkojarzen = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
 $KoszGlowny = Join-Path $env:SystemDrive 'SalaSzkolen-kosz'
 
@@ -178,10 +266,12 @@ $KoszGlowny = Join-Path $env:SystemDrive 'SalaSzkolen-kosz'
 # =====================================================================
 if ($Odinstaluj) {
     Napisz 'Usuwam sprzątanie pulpitu i zadanie startowe...' 'Cyan'
-    Remove-Item -LiteralPath $SkrotAutostartu -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SkrotAutostartu, $SkrotAktualizacji -Force -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $NazwaWylaczania -Confirm:$false -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' -Name 'CreateDesktopShortcutDefault' -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $NazwaBlokad -Confirm:$false -ErrorAction SilentlyContinue
+    Usun-Blokady
     Ustaw-Zasady -UsunWszystkie
     Remove-ItemProperty -LiteralPath $KluczSkojarzen -Name 'DefaultAssociationsConfiguration' -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $StaryDocelowy -Recurse -Force -ErrorAction SilentlyContinue
@@ -318,9 +408,11 @@ if (-not $Kontrola -and (Test-Path -LiteralPath $StaryDocelowy)) {
 New-Item -ItemType Directory -Force -Path $Logi | Out-Null
 . (Join-Path $Docelowy 'ustawienia.ps1')
 
-if ($Kontrola -and -not $Wylacz -and -not $Ustawienia.KontrolaPrzyStarcie) { exit 0 }
+if ($Blokady) { Ustaw-Blokady; exit 0 }
 
-$NazwaLogu = if ($Wylacz) { 'wylaczanie' } elseif ($Kontrola) { 'kontrola' } else { 'instalacja' }
+if ($Kontrola -and -not $Wylacz -and -not $PobierzPaczke -and -not $Ustawienia.KontrolaPrzyStarcie) { exit 0 }
+
+$NazwaLogu = if ($Wylacz) { 'wylaczanie' } elseif ($PobierzPaczke) { 'aktualizacja-reczna' } elseif ($Kontrola) { 'kontrola' } else { 'instalacja' }
 Start-Transcript -Path (Join-Path $Logi "$NazwaLogu-$(Get-Date -Format 'yyyyMMdd-HHmmss').log") | Out-Null
 # Stare logi (powyżej 30) kasujemy
 Get-ChildItem $Logi -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -401,7 +493,7 @@ function Czekaj-Na-Internet([string]$serwer = 'pliki.ezdrp.eadministracja.nask.p
 # --- Automatyczna aktualizacja (tylko -Kontrola) ---------------------------
 # Porównuje wersja.txt z GitHuba z zainstalowaną. Gdy jest nowsza paczka: pobiera ją,
 # rozpakowuje i uruchamia jej instaluj.cmd (bez pauzy na końcu). Zwraca $true, gdy aktualizowała.
-function Sprawdz-Aktualizacje {
+function Sprawdz-Aktualizacje([switch]$Wymus) {   # -Wymus: pobierz też aktualną paczkę i pokaż przebieg w oknie
     $adres = "$($Adresy.Aktualizacje)".TrimEnd('/')
     if (-not $adres) { return $false }
     $serwer = ([uri]$adres).Host
@@ -427,13 +519,21 @@ function Sprawdz-Aktualizacje {
         $nowa = (Get-Content -LiteralPath (Join-Path $folder 'wersja.txt') -TotalCount 1).Trim()
         $obecna = if (Test-Path -LiteralPath (Join-Path $Docelowy 'wersja.txt')) {
             (Get-Content -LiteralPath (Join-Path $Docelowy 'wersja.txt') -TotalCount 1).Trim() } else { '' }
-        if (-not $nowa -or $nowa -eq $obecna) {
+        if (-not $nowa) { throw 'nie udało się odczytać wersji paczki' }
+        if ($nowa -eq $obecna -and -not $Wymus) {
             Napisz "Aktualizacja: paczka jest aktualna ($obecna)." 'Green'
             return $false
         }
         Napisz "Aktualizacja: nowa paczka $nowa (zainstalowana: $(if ($obecna) { $obecna } else { 'nieznana' }))" 'Cyan'
         $zip = Join-Path $folder 'SalaSzkolen.zip'
         Pobierz "$adres/SalaSzkolen.zip" $zip
+        # Suma kontrolna: uszkodzonej albo niepełnej paczki nie instalujemy
+        Pobierz "$adres/SalaSzkolen.zip.sha256" "$zip.sha256"
+        $maByc = ((Get-Content -LiteralPath "$zip.sha256" -TotalCount 1) -split '\s+')[0]
+        $jest  = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if ($maByc -notmatch '^[0-9a-fA-F]{64}$' -or $jest -ne $maByc) {
+            throw "suma SHA-256 paczki się nie zgadza (jest $jest, ma być $maByc) - nie instaluję"
+        }
         $tar = Join-Path $env:WINDIR 'System32\tar.exe'
         if (Test-Path -LiteralPath $tar) { Uruchom-Program $tar @('-xf', $zip, '-C', $folder) | Out-Null }
         else { Expand-Archive -LiteralPath $zip -DestinationPath $folder -Force }
@@ -442,8 +542,9 @@ function Sprawdz-Aktualizacje {
         $env:SALA_BEZ_PAUZY = '1'
         $log = Join-Path $Logi "aktualizacja-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
         Napisz "Aktualizacja: instaluję nową paczkę (przebieg: $log)" 'Cyan'
-        $p = Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"`"$cmd`"`"" -Wait -PassThru -NoNewWindow `
-             -RedirectStandardOutput $log -RedirectStandardError "$log.bledy"
+        $opcje = @{ FilePath = 'cmd.exe'; ArgumentList = "/c `"`"$cmd`"`""; Wait = $true; PassThru = $true; NoNewWindow = $true }
+        if (-not $Wymus) { $opcje.RedirectStandardOutput = $log; $opcje.RedirectStandardError = "$log.bledy" }
+        $p = Start-Process @opcje
         if ($p.ExitCode -eq 0) { Napisz 'Aktualizacja: zakończona.' 'Green' }
         else { Napisz "Aktualizacja: instalator zakończył się kodem $($p.ExitCode) - szczegóły w $log" 'Yellow' }
         return $true
@@ -490,6 +591,17 @@ function Wylacz-Komputer {
         '/c', 'Sala szkoleniowa: komputer wyłączy się za 10 minut. Aby anulować: Win+R, wpisz shutdown /a i Enter.') | Out-Null
 }
 
+if ($PobierzPaczke) {
+    $zajete = Get-ScheduledTask -TaskName $NazwaZadania, $NazwaWylaczania -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' }
+    if ($zajete) {
+        Napisz 'Komputer właśnie sam sprawdza aplikacje i aktualizacje. Spróbuj ponownie za kilkanaście minut.' 'Yellow'
+    } elseif (-not (Sprawdz-Aktualizacje -Wymus)) {
+        Napisz 'Paczka nie została zainstalowana - powód jest wyżej.' 'Red'
+    }
+    Stop-Transcript | Out-Null
+    Read-Host 'Naciśnij Enter, aby zamknąć okno' | Out-Null
+    exit 0
+}
 if ($Kontrola -and $Ustawienia.AutoAktualizacja) {
     if (Sprawdz-Aktualizacje) {
         # Nowa paczka zainstalowała się w całości (z brakującymi aplikacjami) - kontrola zrobiona
@@ -502,22 +614,26 @@ if ($Kontrola -and $Ustawienia.AutoAktualizacja) {
 # =====================================================================
 #  2. Co trzeba zainstalować?
 # =====================================================================
-# --- Tryb odchudzony: mało pamięci RAM = jedna przeglądarka i mniej aplikacji ---
+# --- Tryb odchudzony: mało pamięci RAM albo mały dysk = jedna przeglądarka i mniej aplikacji ---
 function Ustaw-Tryb-Odchudzony {
     $tryb = "$($Ustawienia.TrybOdchudzony)"
     if ($tryb -notin 'auto', 'True') { return }
-    $ram = 0
+    $ram = 0; $dysk = 0
     try { $ram = [double](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB } catch { }
+    try { $dysk = Rozmiar-Dysku } catch { }
     if ($tryb -eq 'auto') {
-        if ($ram -le 0) { Napisz 'Nie udało się odczytać ilości RAM - instaluję pełną wersję.' 'Yellow'; return }
+        if ($ram -le 0) { Napisz 'Nie udało się odczytać ilości RAM - patrzę tylko na dysk.' 'Yellow' }
         # +0,5 GB zapasu: Windows podaje pamięć pomniejszoną albo lekko zaokrągloną
-        if ($ram -gt [double]$Ustawienia.OdchudzonyDoGB + 0.5) { return }
+        $maloRam  = $ram -gt 0 -and $ram -le [double]$Ustawienia.OdchudzonyDoGB + 0.5
+        $malyDysk = $dysk -gt 0 -and $dysk -le [double]$Ustawienia.OdchudzonyDyskGB
+        if (-not $maloRam -and -not $malyDysk) { return }
     }
+    $script:Odchudzony = $true
     $przegladarka = "$($Ustawienia.OdchudzonyPrzegladarka)"
     if ($przegladarka -notin 'Edge', 'Chrome', 'Firefox') { $przegladarka = 'Edge' }
     foreach ($p in 'Edge', 'Chrome', 'Firefox') { $Ustawienia["Instaluj$p"] = ($p -eq $przegladarka) }
     foreach ($a in $Ustawienia.OdchudzonyPomija) { $Ustawienia["Instaluj$a"] = $false }
-    Napisz "Tryb odchudzony (RAM: $([math]::Round($ram, 1)) GB): przeglądarka $przegladarka, bez: $($Ustawienia.OdchudzonyPomija -join ', ')" 'Cyan'
+    Napisz "Tryb odchudzony (RAM: $([math]::Round($ram, 1)) GB, dysk: $([math]::Round($dysk)) GB): przeglądarka $przegladarka, bez: $($Ustawienia.OdchudzonyPomija -join ', ')" 'Cyan'
 }
 Ustaw-Tryb-Odchudzony
 
@@ -574,7 +690,19 @@ if ($doZrobienia.Count -eq 0) {
 # =====================================================================
 #  3. Instalacja
 # =====================================================================
+# Miejsce potrzebne na pobranie i instalację (GB, z zapasem)
+$PotrzebneGB = @{ DotNet = 1; Firefox = 1; Chrome = 2; Edge = 2; NaskDesk = 2; QuickScan = 1; LibreOffice = 3
+                  OpenOffice = 2; Acrobat = 4; '7-Zip' = 0.5; Sygnatura = 0.5 }
 foreach ($co in $doZrobienia) {
+    if ([double]$Ustawienia.MinWolneGB -gt 0) {
+        $wolne = try { Wolne-Miejsce } catch { $null }
+        $trzeba = $PotrzebneGB[$co] + [double]$Ustawienia.MinWolneGB
+        if ($null -ne $wolne -and $wolne -lt $trzeba) {
+            $Bledy.Add("$co - za mało miejsca na dysku $($env:SystemDrive) (wolne $([math]::Round($wolne, 1)) GB, potrzeba $trzeba GB)")
+            Napisz "$co - pomijam, za mało miejsca na dysku." 'Yellow'
+            continue
+        }
+    }
     try {
         switch ($co) {
             'DotNet' {
@@ -722,6 +850,25 @@ if ($Ustawienia.CzyscPulpitPubliczny) {
         }
 }
 
+# Skrót "Aktualizuj salę" - na pulpicie publicznym, więc uczestnik go nie usunie.
+# W prawym górnym rogu ustawia go sprzątanie przy logowaniu.
+if ($Ustawienia.SkrotAktualizacji) {
+    try {
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($SkrotAktualizacji)
+        $lnk.TargetPath   = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $lnk.Arguments    = "-NoProfile -ExecutionPolicy Bypass -File `"$Docelowy\instaluj.ps1`" -PobierzPaczke"
+        $lnk.Description  = 'Pobiera paczkę sali szkoleniowej z GitHuba i instaluje ją na nowo (administrator)'
+        $lnk.IconLocation = "$env:WINDIR\System32\shell32.dll,238"
+        $lnk.Save()
+        # Bit "Uruchom jako administrator" w nagłówku pliku .lnk
+        $bajty = [IO.File]::ReadAllBytes($SkrotAktualizacji)
+        $bajty[0x15] = $bajty[0x15] -bor 0x20
+        [IO.File]::WriteAllBytes($SkrotAktualizacji, $bajty)
+    } catch { $Bledy.Add("Skrót Aktualizuj salę - $($_.Exception.Message)") }
+} else {
+    Remove-Item -LiteralPath $SkrotAktualizacji -Force -ErrorAction SilentlyContinue
+}
+
 # =====================================================================
 #  5. Ustawienia systemu (przy instalacji i każdej kontroli - wracają, gdy ktoś je zmieni)
 # =====================================================================
@@ -729,6 +876,16 @@ try {
     Ustaw-Zasady
     Napisz 'Zasady przeglądarek i Windows: ustawione.'
 } catch { $Bledy.Add("Zasady (rejestr) - $($_.Exception.Message)") }
+try { Ustaw-Blokady } catch { $Bledy.Add("Blokada ustawień - $($_.Exception.Message)") }
+
+# Znacznik dla sprzątania: na tym komputerze wyłącz animacje i zbędny autostart
+$ZnacznikOdchudzony = Join-Path $Docelowy 'tryb-odchudzony.txt'
+if ($Odchudzony -and $Ustawienia.OdchudzonyOszczedzanie) {
+    Set-Content -LiteralPath $ZnacznikOdchudzony -Value 'Tryb odchudzony - plik tworzy instaluj.ps1' -Encoding UTF8
+    try { Wylacz-Autostart } catch { $Bledy.Add("Autostart - $($_.Exception.Message)") }
+} else {
+    Remove-Item -LiteralPath $ZnacznikOdchudzony -Force -ErrorAction SilentlyContinue
+}
 
 if ($Ustawienia.UstawieniaRegionalne -and $Ustawienia.StrefaCzasowa) {
     try {
@@ -927,6 +1084,16 @@ if (-not $Kontrola) {
     } else {
         Unregister-ScheduledTask -TaskName $NazwaZadania -Confirm:$false -ErrorAction SilentlyContinue
     }
+
+    # Zadanie zostaje też przy wyłączonej blokadzie - wtedy przy logowaniu zdejmuje zasady z kont
+    Napisz "Tworzę zadanie '$NazwaBlokad' (przy logowaniu, konto SYSTEM)" 'Cyan'
+    $akcja = New-ScheduledTaskAction -Execute 'powershell.exe' `
+             -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Docelowy\instaluj.ps1`" -Blokady"
+    $konto = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $opcje = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Queue `
+             -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    Register-ScheduledTask -TaskName $NazwaBlokad -Action $akcja -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $konto -Settings $opcje -Force `
+        -Description 'Sala szkoleniowa: uczestnik nie zmieni tapety ani wybranych ustawień Windows.' | Out-Null
 
     if ($Ustawienia.GodzinaWylaczenia) {
         Napisz "Tworzę zadanie '$NazwaWylaczania' (codziennie o $($Ustawienia.GodzinaWylaczenia): aktualizacje i wyłączenie)" 'Cyan'

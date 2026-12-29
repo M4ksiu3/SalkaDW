@@ -28,6 +28,15 @@ fi
 echo "Pobieram paczkę: $ADRES_PACZKI"
 curl -fsSL --retry 3 -o "$tmp/paczka.zip" "$ADRES_PACZKI"
 
+# Suma kontrolna: uszkodzonej albo niepełnej paczki nie instalujemy
+MA_BYC="$(curl -fsSL --retry 3 "$ADRES_PACZKI.sha256" | awk 'NR==1 {print $1}')"
+JEST="$(sha256sum "$tmp/paczka.zip" | cut -d' ' -f1)"
+if ! [[ "$MA_BYC" =~ ^[0-9a-f]{64}$ ]] || [ "$JEST" != "$MA_BYC" ]; then
+    echo "Suma SHA-256 paczki się nie zgadza - paczka jest uszkodzona. Nic nie zainstalowano. Spróbuj ponownie za kilka minut." >&2
+    exit 1
+fi
+echo "Suma kontrolna paczki: OK"
+
 if ! command -v unzip >/dev/null 2>&1; then
     if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq unzip
     elif command -v dnf >/dev/null 2>&1; then dnf install -y -q unzip

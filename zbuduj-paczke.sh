@@ -6,6 +6,7 @@
 #
 #  Wynik w folderze dist/:
 #    SalaSzkolen.zip  - cała paczka
+#    SalaSzkolen.zip.sha256 - suma kontrolna, sprawdzana przed instalacją
 #    start.ps1        - pobieracz dla Windows  (irm .../start.ps1 | iex)
 #    start.sh         - pobieracz dla Linuksa  (curl .../start.sh | sudo bash)
 #    start.cmd        - pobieracz dla Windows  (wiersz polecenia cmd)
@@ -46,6 +47,8 @@ with zipfile.ZipFile(wynik, 'w', zipfile.ZIP_DEFLATED) as z:
         for plik in sorted(pliki):
             z.write(os.path.join(katalog, plik), os.path.join(wzgledny, plik))
 PY
+
+(cd "$DIST" && sha256sum SalaSzkolen.zip > SalaSzkolen.zip.sha256)
 
 sed "s|__ADRES_PACZKI__|$ADRES/SalaSzkolen.zip|" "$TU/start.ps1" > "$DIST/start.ps1"
 sed "s|__ADRES_PACZKI__|$ADRES/SalaSzkolen.zip|" "$TU/start.sh"  > "$DIST/start.sh"

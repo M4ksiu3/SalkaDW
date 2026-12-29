@@ -91,6 +91,8 @@ declare -A SKROTY=()   # nazwa pliku na pulpicie -> źródłowy plik .desktop
 [ "$SKROT_CHROME" = 1 ]  && z=$(znajdz_desktop google-chrome.desktop) && SKROTY["google-chrome.desktop"]="$z"
 [ "$SKROT_EDGE" = 1 ]    && z=$(znajdz_desktop microsoft-edge.desktop) && SKROTY["microsoft-edge.desktop"]="$z"
 [ "${SKROT_LIBREOFFICE:-0}" = 1 ] && z=$(znajdz_desktop libreoffice-startcenter.desktop org.libreoffice.LibreOffice.desktop) && SKROTY["libreoffice.desktop"]="$z"
+[ "${SKROT_AKTUALIZACJI:-0}" = 1 ] && [ -f /usr/share/applications/sala-szkolen-aktualizuj.desktop ] \
+    && SKROTY["sala-szkolen-aktualizuj.desktop"]=/usr/share/applications/sala-szkolen-aktualizuj.desktop
 if [ "${SKROT_OPENOFFICE:-0}" = 1 ]; then
     if z=$(znajdz_desktop openoffice4-startcenter.desktop); then SKROTY["openoffice.desktop"]="$z"
     elif [ -f /opt/openoffice4/share/xdg/startcenter.desktop ]; then SKROTY["openoffice.desktop"]=/opt/openoffice4/share/xdg/startcenter.desktop; fi
@@ -304,6 +306,21 @@ if [ "${TAPETA:-1}" = 1 ] && [ -f "$TAPETA_PLIK" ]; then
             gset org.gnome.desktop.background picture-options zoom ;;
     esac
     zapisz "Ustawiono tapetę MADKOM."
+fi
+
+# --- 6b. Tryb odchudzony: bez animacji -------------------------------------
+# Znacznik tworzy instaluj.sh. Gdy zniknie, animacje wracają.
+MOJ_ZNACZNIK="$FOLDER_DZIENNIKA/tryb-odchudzony"
+if [ -f "$FOLDER/tryb-odchudzony" ] || [ -f "$MOJ_ZNACZNIK" ]; then
+    if [ -f "$FOLDER/tryb-odchudzony" ]; then EFEKTY=false; touch "$MOJ_ZNACZNIK"; else EFEKTY=true; rm -f "$MOJ_ZNACZNIK"; fi
+    case "$PULPIT_SRODOWISKO" in
+        *xfce*)     command -v xfconf-query >/dev/null 2>&1 \
+                        && xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s "$EFEKTY" 2>/dev/null ;;
+        *cinnamon*) gset org.cinnamon desktop-effects "$EFEKTY" ;;
+        *mate*)     gset org.mate.Marco.general compositing-manager "$EFEKTY" ;;
+        *)          gset org.gnome.desktop.interface enable-animations "$EFEKTY" ;;
+    esac
+    zapisz "Animacje: $EFEKTY (tryb odchudzony)."
 fi
 
 # --- 7. Ciasteczka i zapisane hasła w przeglądarkach ------------------------
